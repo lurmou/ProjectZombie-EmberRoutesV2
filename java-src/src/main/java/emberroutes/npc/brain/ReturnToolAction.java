@@ -3,13 +3,13 @@ package emberroutes.npc.brain;
 import emberroutes.npc.IsoNPC;
 import emberroutes.warehouse.ContainerDirtyQueue;
 import emberroutes.warehouse.WarehouseFastIndex;
+import java.util.List;
 import zombie.inventory.InventoryItem;
 import zombie.inventory.ItemContainer;
 import zombie.iso.IsoCell;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoObject;
 import zombie.iso.IsoWorld;
-import zombie.util.list.PZArrayList;
 
 /**
  * 借用工具自愈归还策略：扫描背包带有 {@code ModData.ER_BorrowedFrom} 来源戳的真工具原件，
@@ -122,7 +122,7 @@ public final class ReturnToolAction {
         if (sq == null || sq.getObjects() == null) {
             return null;
         }
-        PZArrayList<IsoObject> objs = sq.getObjects();
+        List<IsoObject> objs = sq.getObjects();
         for (int i = 0, n = objs.size(); i < n; i++) {
             IsoObject obj = objs.get(i);
             if (!WarehouseFastIndex.isEligibleStorageObject(obj) || WarehouseFastIndex.isObjectPrivate(obj)) {
@@ -144,7 +144,7 @@ public final class ReturnToolAction {
     }
 
     private static ItemContainer findTargetStorageContainer(IsoGridSquare sq, InventoryItem item) {
-        PZArrayList<IsoObject> objs = sq.getObjects();
+        List<IsoObject> objs = sq.getObjects();
         if (objs == null) {
             return null;
         }
