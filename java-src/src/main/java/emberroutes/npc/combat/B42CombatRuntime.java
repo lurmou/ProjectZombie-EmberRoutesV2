@@ -316,7 +316,7 @@ public final class B42CombatRuntime {
         return false;
     }
 
-    /** 对齐 {@code CombatManager.java:1648-1688}：取质心与 {@code Pelvis / Head / HeadNub} 骨骼的最小 2D 距离。 */
+    /** 对齐 {@code CombatManager.java:1719-1748}：取质心与 {@code Pelvis / Head / HeadNub} 骨骼的最小 2D 距离。 */
     public static float getNearestBoneDistance(IsoNPC npc, IsoZombie z) {
         if (npc == null || z == null) {
             return Float.MAX_VALUE;
