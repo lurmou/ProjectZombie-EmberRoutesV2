@@ -914,8 +914,7 @@ public final class NpcManager {
         if (Core.getInstance().isNoSave()) return false;
         IsoCell cell = currentCell();
         if (cell == null) return false;
-        String gameMode = Core.getInstance().getGameMode();
-        if ("LastStand".equals(gameMode) || "Tutorial".equals(gameMode)) return false;
+        if (Core.getInstance().isTutorial()) return false;
 
         File saveFile = resolveSaveFile();
         if (saveFile == null) return false;

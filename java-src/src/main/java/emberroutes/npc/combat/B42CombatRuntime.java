@@ -38,7 +38,6 @@ import zombie.iso.objects.IsoWindow;
 import zombie.network.fields.hit.HitInfo;
 import zombie.pathfind.PolygonalMap2;
 import zombie.scripting.objects.WeaponCategory;
-import zombie.util.list.PZArrayList;
 
 /**
  * B42 引擎战斗世界适配器（{@code IsoZombie} / {@code CombatManager} / {@code PolygonalMap2} / {@code IsoCamera}）。
@@ -55,8 +54,8 @@ public final class B42CombatRuntime {
     private static final float[] DF_Y = new float[EmberSquadDirector.MAX_THREATS];
     private static final float[] DF_Z = new float[EmberSquadDirector.MAX_THREATS];
 
-    private static final PZArrayList<HitInfo> SCRATCH_PRONE = new PZArrayList<>(HitInfo.class, 8);
-    private static final PZArrayList<HitInfo> SCRATCH_STANDING = new PZArrayList<>(HitInfo.class, 8);
+    private static final ArrayList<HitInfo> SCRATCH_PRONE = new ArrayList<>(8);
+    private static final ArrayList<HitInfo> SCRATCH_STANDING = new ArrayList<>(8);
     private static final Vector3 SCRATCH_BONE = new Vector3();
 
     public static final EmberSquadDirector.PassabilityProbe WORLD_PROBE = (x1, y1, x2, y2, z) -> {
@@ -303,7 +302,7 @@ public final class B42CombatRuntime {
         }
     }
 
-    private static boolean containsTarget(PZArrayList<HitInfo> list, IsoZombie expectedTarget, int expectedId) {
+    private static boolean containsTarget(List<HitInfo> list, IsoZombie expectedTarget, int expectedId) {
         for (int i = 0, n = list.size(); i < n; i++) {
             HitInfo hi = list.get(i);
             if (hi == null) continue;
