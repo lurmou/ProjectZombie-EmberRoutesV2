@@ -44,7 +44,13 @@ def main() -> None:
         for line in st.stdout.splitlines()
         if len(line) > 3 and line.strip()
     ]
-    need_i18n = any("/translate/" in p.lower() and p.lower().endswith(".json") for p in dirty_paths)
+    # check_i18n also validates getText/mod-key references in Lua and Java,
+    # so a code-only change can break it without touching Translate JSON.
+    need_i18n = any(
+        ("/translate/" in p.lower() and p.lower().endswith(".json"))
+        or p.lower().endswith((".lua", ".java"))
+        for p in dirty_paths
+    )
     need_arch = any(p.lower().endswith(".lua") for p in dirty_paths)
 
     failures = []
