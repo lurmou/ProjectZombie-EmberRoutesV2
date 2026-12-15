@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Verify 100% CN/EN key parity, placeholder parity (%1..%9), and forbid Java printf specifiers (%d/%s/%f)."""
+"""Verify 100% CN/EN key parity, placeholder parity (%1..%9), forbid Java printf
+specifiers (%d/%s/%f), reject duplicate keys within/across files of one language,
+and verify every referenced mod key exists: literal getText("...") in Lua plus any
+mod-namespaced (_ER_) key literal in Lua/Java (KEYS tables, getTextOrNull,
+Translator.getText), which a getText-only scan cannot see."""
 import json
 import pathlib
 import re
@@ -8,21 +12,40 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MOD_LUA = ROOT / "Contents" / "mods" / "EmberRoutes" / "42" / "media" / "lua"
 TRANS_DIR = MOD_LUA / "shared" / "Translate"
+JAVA_SRC = ROOT / "java-src" / "src" / "main" / "java"
 
 GETTEXT_RE = re.compile(r'getText\s*\(\s*["\']([^"\']+)["\']')
+# Mod-owned keys carry the _ER_ namespace segment; vanilla keys (ContextMenu_Trade,
+# IGUI_InventoryTooltip, ...) are referenced via getTextOrNull and must not be
+# required to exist in the mod's own translation files.
+MOD_KEY_LITERAL_RE = re.compile(r'["\']([A-Za-z][A-Za-z0-9_]*_ER_[A-Za-z0-9_]+)["\']')
 BAD_PRINTF_RE = re.compile(r"%(?:\.\d+)?[dsf]")
 POS_ARG_RE = re.compile(r"%(\d+)")
 
 
 def load_lang(lang: str) -> dict[str, str]:
     merged: dict[str, str] = {}
+    origin: dict[str, str] = {}
     lang_dir = TRANS_DIR / lang
     if not lang_dir.is_dir():
         print(f"[check_i18n] MISSING language directory: {lang_dir}", file=sys.stderr)
         sys.exit(1)
     for jf in sorted(lang_dir.glob("*.json")):
-        data = json.loads(jf.read_text(encoding="utf-8"))
-        for k, v in data.items():
+        pairs = json.loads(
+            jf.read_text(encoding="utf-8"), object_pairs_hook=lambda p: p
+        )
+        if not isinstance(pairs, list):
+            print(f"[check_i18n] Top level of {lang}/{jf.name} is not a JSON object", file=sys.stderr)
+            sys.exit(1)
+        for k, v in pairs:
+            if k in origin:
+                print(
+                    f"[check_i18n] Duplicate key '{k}' in {lang}: defined in "
+                    f"{origin[k]} and again in {jf.name}; the later definition "
+                    "silently shadows the earlier one",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
             if not isinstance(v, str) or not v.strip():
                 print(f"[check_i18n] Empty translation value for {lang}/{jf.name}:{k}", file=sys.stderr)
                 sys.exit(1)
@@ -34,6 +57,7 @@ def load_lang(lang: str) -> dict[str, str]:
                 )
                 sys.exit(1)
             merged[k] = v
+            origin[k] = jf.name
     return merged
 
 
@@ -55,14 +79,28 @@ def main() -> int:
             return 1
 
     missing_refs: list[tuple[str, str]] = []
+    seen_refs: set[tuple[str, str]] = set()
+
+    def check_ref(path: pathlib.Path, key: str) -> None:
+        rel = str(path.relative_to(ROOT))
+        if key not in cn and (rel, key) not in seen_refs:
+            seen_refs.add((rel, key))
+            missing_refs.append((rel, key))
+
     for lua_file in sorted(MOD_LUA.rglob("*.lua")):
         if "Translate" in lua_file.parts:
             continue
         content = lua_file.read_text(encoding="utf-8")
         for m in GETTEXT_RE.finditer(content):
-            key = m.group(1)
-            if key not in cn:
-                missing_refs.append((str(lua_file.relative_to(ROOT)), key))
+            check_ref(lua_file, m.group(1))
+        for m in MOD_KEY_LITERAL_RE.finditer(content):
+            check_ref(lua_file, m.group(1))
+
+    if JAVA_SRC.is_dir():
+        for java_file in sorted(JAVA_SRC.rglob("*.java")):
+            content = java_file.read_text(encoding="utf-8")
+            for m in MOD_KEY_LITERAL_RE.finditer(content):
+                check_ref(java_file, m.group(1))
 
     if missing_refs:
         for path, key in missing_refs:
