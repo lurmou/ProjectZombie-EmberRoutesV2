@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Verify 100% CN/EN key parity, placeholder parity (%1..%9), forbid Java printf
-specifiers (%d/%s/%f), reject duplicate keys within/across files of one language,
+specifiers (%d/%s/%f) and bare % (since B42 42.20.2 a literal percent in mod
+translation files must be written %%; the temporary shim accepting a bare %
+logs an error and will be removed), reject duplicate keys within/across files
+of one language,
 and verify every referenced mod key exists: literal getText("...") in Lua plus any
 mod-namespaced (_ER_) key literal in Lua/Java (KEYS tables, getTextOrNull,
 Translator.getText), which a getText-only scan cannot see."""
@@ -21,6 +24,31 @@ GETTEXT_RE = re.compile(r'getText\s*\(\s*["\']([^"\']+)["\']')
 MOD_KEY_LITERAL_RE = re.compile(r'["\']([A-Za-z][A-Za-z0-9_]*_ER_[A-Za-z0-9_]+)["\']')
 BAD_PRINTF_RE = re.compile(r"%(?:\.\d+)?[dsf]")
 POS_ARG_RE = re.compile(r"%(\d+)")
+
+
+def find_bad_percent(value: str) -> tuple[int, str] | None:
+    """Return (index, snippet) of the first % that is neither the %% escape
+    nor a %1..%9 placeholder, else None. %0 and %10+ are not valid B42
+    placeholders (%10 renders as arg 1 followed by a literal 0), and a
+    placeholder directly followed by $ (%1$s) is Java printf syntax that
+    would render the $s literally."""
+    i = 0
+    while i < len(value):
+        if value[i] != "%":
+            i += 1
+            continue
+        nxt = value[i + 1] if i + 1 < len(value) else ""
+        if nxt == "%":
+            i += 2
+            continue
+        if nxt != "" and nxt in "123456789":
+            after = value[i + 2] if i + 2 < len(value) else ""
+            if after.isdigit() or after == "$":
+                return i, value[i : i + 4]
+            i += 2
+            continue
+        return i, value[i : i + 2]
+    return None
 
 
 def load_lang(lang: str) -> dict[str, str]:
@@ -53,6 +81,15 @@ def load_lang(lang: str) -> dict[str, str]:
                 print(
                     f"[check_i18n] Forbidden printf specifier in {lang}/{jf.name}:{k} -> '{v}' "
                     "(use %1, %2... for B42 Translator.getText)",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+            bad = find_bad_percent(v)
+            if bad is not None:
+                print(
+                    f"[check_i18n] Bare/invalid percent '{bad[1]}' at index {bad[0]} in "
+                    f"{lang}/{jf.name}:{k} -> '{v}' (write %% for a literal percent, "
+                    "%1..%9 for placeholders; B42 42.20.2+ logs bare % as an error)",
                     file=sys.stderr,
                 )
                 sys.exit(1)
