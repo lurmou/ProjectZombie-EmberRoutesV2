@@ -25,13 +25,24 @@ def connect_ro(db_path: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
 
 
+def escape_like_literal(text: str) -> str:
+    """Escape LIKE wildcards so user input matches literally (use with ESCAPE '\\').
+
+    Java identifiers routinely contain '_', which LIKE would otherwise treat
+    as "any single character" and silently resolve to a different class.
+    """
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def resolve_class(conn: sqlite3.Connection, raw: str) -> str:
     norm = raw.replace(".", "/").strip("/")
     exact = conn.execute("SELECT name FROM classes WHERE name = ?", (norm,)).fetchone()
     if exact:
         return exact[0]
-    suffix = f"%/{norm}"
-    matches = [r[0] for r in conn.execute("SELECT name FROM classes WHERE name LIKE ? ORDER BY name", (suffix,)).fetchall()]
+    suffix = f"%/{escape_like_literal(norm)}"
+    matches = [r[0] for r in conn.execute(
+        "SELECT name FROM classes WHERE name LIKE ? ESCAPE '\\' ORDER BY name", (suffix,)
+    ).fetchall()]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
@@ -40,7 +51,10 @@ def resolve_class(conn: sqlite3.Connection, raw: str) -> str:
             print(f"  {m}", file=sys.stderr)
         sys.exit(2)
     # Fallback substring search for inner classes e.g. GlobalObject
-    sub = [r[0] for r in conn.execute("SELECT name FROM classes WHERE name LIKE ? ORDER BY name LIMIT 20", (f"%{norm}%",)).fetchall()]
+    sub = [r[0] for r in conn.execute(
+        "SELECT name FROM classes WHERE name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 20",
+        (f"%{escape_like_literal(norm)}%",),
+    ).fetchall()]
     print(f"Class not found: '{raw}'" + (f". Did you mean: {sub}" if sub else ""), file=sys.stderr)
     sys.exit(2)
 
@@ -133,10 +147,12 @@ def cmd_subclasses(args: argparse.Namespace) -> None:
     cls_name = resolve_class(conn, args.cls)
     check_methods = [m.strip() for m in args.methods.split(",") if m.strip()] if args.methods else []
     rows = conn.execute("""
-    WITH RECURSIVE sub(name, depth) AS (
-        SELECT name, 1 FROM classes WHERE super_name = ?
+    WITH RECURSIVE sub(name, depth, path) AS (
+        SELECT name, 1, '/' || name || '/' FROM classes WHERE super_name = ?
         UNION ALL
-        SELECT c.name, s.depth + 1 FROM classes c JOIN sub s ON c.super_name = s.name
+        SELECT c.name, s.depth + 1, s.path || c.name || '/'
+        FROM classes c JOIN sub s ON c.super_name = s.name
+        WHERE instr(s.path, '/' || c.name || '/') = 0
     )
     SELECT depth, name FROM sub ORDER BY depth, name
     """, (cls_name,)).fetchall()
@@ -166,8 +182,8 @@ def cmd_callers(args: argparse.Namespace) -> None:
     """
     params: list[str] = [cls_name, args.method]
     if args.desc:
-        sql += " AND callee_desc LIKE ?"
-        params.append(f"%{args.desc}%")
+        sql += " AND callee_desc LIKE ? ESCAPE '\\'"
+        params.append(f"%{escape_like_literal(args.desc)}%")
     sql += " ORDER BY caller_class, caller_method LIMIT ?"
     params.append(args.limit)
     rows = conn.execute(sql, params).fetchall()
@@ -176,8 +192,8 @@ def cmd_callers(args: argparse.Namespace) -> None:
         print(f"  [{r[3]}] {r[0]}.{r[1]}{r[2]} -> {r[4]}")
     if not rows:
         alt = conn.execute(
-            "SELECT DISTINCT method_name, desc FROM methods WHERE class_name = ? AND lower(method_name) LIKE ? ORDER BY method_name",
-            (cls_name, f"%{args.method.lower()}%"),
+            "SELECT DISTINCT method_name, desc FROM methods WHERE class_name = ? AND lower(method_name) LIKE ? ESCAPE '\\' ORDER BY method_name",
+            (cls_name, f"%{escape_like_literal(args.method.lower())}%"),
         ).fetchall()
         if alt:
             print(f"Hint — case-insensitive methods on {cls_name}:")
@@ -196,8 +212,8 @@ def cmd_callees(args: argparse.Namespace) -> None:
     """
     params: list = [cls_name, args.method]
     if args.filter:
-        sql += " AND callee_owner LIKE ?"
-        params.append(f"{args.filter.replace('.', '/')}%")
+        sql += " AND callee_owner LIKE ? ESCAPE '\\'"
+        params.append(f"{escape_like_literal(args.filter.replace('.', '/'))}%")
     sql += " ORDER BY callee_owner, callee_name LIMIT ?"
     params.append(args.limit)
     rows = conn.execute(sql, params).fetchall()
@@ -213,8 +229,8 @@ def cmd_methods(args: argparse.Namespace) -> None:
     sql = "SELECT method_name, desc, flags FROM methods WHERE class_name = ?"
     params: list = [cls_name]
     if args.like:
-        sql += " AND lower(method_name) LIKE ?"
-        params.append(f"%{args.like.lower()}%")
+        sql += " AND lower(method_name) LIKE ? ESCAPE '\\'"
+        params.append(f"%{escape_like_literal(args.like.lower())}%")
     sql += " ORDER BY method_name, desc LIMIT ?"
     params.append(args.limit)
     rows = conn.execute(sql, params).fetchall()
@@ -226,12 +242,22 @@ def cmd_methods(args: argparse.Namespace) -> None:
 
 def cmd_sql(args: argparse.Namespace) -> None:
     conn = connect_ro(Path(args.db))
-    rows = conn.execute(args.query).fetchall()
+    # Fetch one extra row to detect truncation instead of materialising the
+    # whole result set (calls can hold millions of rows) just to show a page.
+    rows = conn.execute(args.query).fetchmany(args.limit + 1)
     for r in rows[: args.limit]:
         print(r)
     if len(rows) > args.limit:
-        print(f"... ({len(rows)} total rows, truncated to {args.limit})")
+        print(f"... (truncated to {args.limit} rows; more rows exist)")
     conn.close()
+
+
+def nonnegative_int(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        # SQLite treats LIMIT -1 as "no limit", silently dumping whole tables.
+        raise argparse.ArgumentTypeError(f"limit must be >= 0, got {value}")
+    return value
 
 
 def main() -> None:
@@ -252,25 +278,25 @@ def main() -> None:
     pc.add_argument("cls")
     pc.add_argument("method")
     pc.add_argument("--desc", default="")
-    pc.add_argument("--limit", type=int, default=200)
+    pc.add_argument("--limit", type=nonnegative_int, default=200)
     pc.set_defaults(func=cmd_callers)
 
     po = sub.add_parser("callees", help="List outgoing calls from Class.method")
     po.add_argument("cls")
     po.add_argument("method")
     po.add_argument("--filter", default="", help="Owner prefix filter e.g. zombie/characters/")
-    po.add_argument("--limit", type=int, default=250)
+    po.add_argument("--limit", type=nonnegative_int, default=250)
     po.set_defaults(func=cmd_callees)
 
     pm = sub.add_parser("methods", help="List methods on Class")
     pm.add_argument("cls")
     pm.add_argument("--like", default="")
-    pm.add_argument("--limit", type=int, default=200)
+    pm.add_argument("--limit", type=nonnegative_int, default=200)
     pm.set_defaults(func=cmd_methods)
 
     pq = sub.add_parser("sql", help="Run read-only SQL query")
     pq.add_argument("query")
-    pq.add_argument("--limit", type=int, default=200)
+    pq.add_argument("--limit", type=nonnegative_int, default=200)
     pq.set_defaults(func=cmd_sql)
 
     args = p.parse_args()
