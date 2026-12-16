@@ -28,7 +28,6 @@ import zombie.iso.objects.IsoStove;
 import zombie.iso.sprite.IsoSprite;
 import zombie.iso.sprite.IsoSpriteGrid;
 import zombie.seating.SeatingManager;
-import zombie.util.list.PZArrayList;
 
 /**
  * UE5 SmartObjectRegistry 逆向广播注册表（0 扫图、0 轮询、动态世界自愈）：
@@ -238,7 +237,7 @@ public final class SmartObjectRegistry {
         long sqKey = ContainerDirtyQueue.packCoord(tx, ty, tz);
 
         Set<String> seenSlotIds = null;
-        PZArrayList<IsoObject> objects = sq.getObjects();
+        List<IsoObject> objects = sq.getObjects();
         if (objects != null && !objects.isEmpty()) {
             IsoCell cell = sq.getCell();
             for (int i = 0, n = objects.size(); i < n; i++) {
@@ -519,7 +518,7 @@ public final class SmartObjectRegistry {
                 if (sibSq == null) {
                     continue;
                 }
-                PZArrayList<IsoObject> objs = sibSq.getObjects();
+                List<IsoObject> objs = sibSq.getObjects();
                 if (objs == null) {
                     continue;
                 }
@@ -1243,7 +1242,7 @@ public final class SmartObjectRegistry {
         if (sq == null) {
             return null;
         }
-        PZArrayList<IsoObject> objs = sq.getObjects();
+        List<IsoObject> objs = sq.getObjects();
         if (objs == null) {
             return null;
         }

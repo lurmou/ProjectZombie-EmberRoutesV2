@@ -68,6 +68,8 @@ public final class EmberLocomotionController {
     private float asyncGoalX;
     private float asyncGoalY;
     private int asyncGoalZ;
+    private boolean asyncAvoidFarmingPlants;
+    private PrecisionTarget[] asyncCandidates;
 
     private final EmberContextSteering contextSteering = new EmberContextSteering();
     private final EmberPortalActuator portalActuator = new EmberPortalActuator();
@@ -1319,6 +1321,13 @@ public final class EmberLocomotionController {
     private void submitAsyncPathRequestInternal(
             IsoNPC npc, EmberTargetProjector.ProjectedPoint startPt,
             float targetX, float targetY, int targetZ, PrecisionTarget[] candidates) {
+        submitAsyncPathRequestInternal(npc, startPt, targetX, targetY, targetZ, candidates, true);
+    }
+
+    private void submitAsyncPathRequestInternal(
+            IsoNPC npc, EmberTargetProjector.ProjectedPoint startPt,
+            float targetX, float targetY, int targetZ, PrecisionTarget[] candidates,
+            boolean avoidFarmingPlants) {
         boolean useNative = PathfindNative.useNativeCode && PathfindNative.instance != null;
         if (!useNative && PolygonalMap2.instance == null) {
             failTrip(npc, Status.NO_PATH, "NO_PATHFINDER");
@@ -1335,6 +1344,8 @@ public final class EmberLocomotionController {
             asyncGoalX = targetX;
             asyncGoalY = targetY;
             asyncGoalZ = targetZ;
+            asyncAvoidFarmingPlants = useNative && avoidFarmingPlants;
+            asyncCandidates = candidates;
         }
         this.pendingEscapeStart = startPt;
         float sx = startPt != null ? startPt.x() : npc.getX();
@@ -1374,7 +1385,8 @@ public final class EmberLocomotionController {
         };
 
         if (useNative) {
-            PathFindRequest req = PathfindNative.instance.addRequest(cb, npc, sx, sy, sz, targetX, targetY, targetZ);
+            PathFindRequest req = PathfindNative.instance.addRequest(
+                    cb, npc, sx, sy, sz, targetX, targetY, targetZ, avoidFarmingPlants);
             if (req != null && candidates != null && candidates.length > 1) {
                 for (int i = 1; i < candidates.length; i++) {
                     req.targetXyz.add(candidates[i].pathX());
@@ -1393,6 +1405,8 @@ public final class EmberLocomotionController {
         float reqGoalX = goalX;
         float reqGoalY = goalY;
         int reqGoalZ = goalZ;
+        boolean retryWithoutFarmAvoid = false;
+        PrecisionTarget[] retryCandidates = null;
         synchronized (asyncLock) {
             if (npc == pendingNpc) {
                 if (readyRawXyz != null) {
@@ -1403,14 +1417,20 @@ public final class EmberLocomotionController {
                     readyRawXyz = null;
                     pendingNpc = null;
                     asyncInFlight = false;
+                    asyncAvoidFarmingPlants = false;
+                    asyncCandidates = null;
                 } else if (asyncFailed) {
                     failed = true;
                     reqGoalX = asyncGoalX;
                     reqGoalY = asyncGoalY;
                     reqGoalZ = asyncGoalZ;
+                    retryWithoutFarmAvoid = asyncAvoidFarmingPlants;
+                    retryCandidates = asyncCandidates;
                     asyncFailed = false;
                     pendingNpc = null;
                     asyncInFlight = false;
+                    asyncAvoidFarmingPlants = false;
+                    asyncCandidates = null;
                 }
             }
         }
@@ -1449,6 +1469,11 @@ public final class EmberLocomotionController {
                 failTrip(npc, Status.NO_PATH, "EMPTY_CORRIDOR");
             }
         } else if (failed) {
+            if (retryWithoutFarmAvoid) {
+                submitAsyncPathRequestInternal(
+                        npc, pendingEscapeStart, reqGoalX, reqGoalY, reqGoalZ, retryCandidates, false);
+                return;
+            }
             this.failedGoalTileX = (int) Math.floor(reqGoalX);
             this.failedGoalTileY = (int) Math.floor(reqGoalY);
             this.failedGoalZ = reqGoalZ;
@@ -1722,6 +1747,8 @@ public final class EmberLocomotionController {
             readyRawXyz = null;
             asyncFailed = false;
             asyncInFlight = false;
+            asyncAvoidFarmingPlants = false;
+            asyncCandidates = null;
         }
         if (npc != null) {
             if (PathfindNative.useNativeCode && PathfindNative.instance != null) {

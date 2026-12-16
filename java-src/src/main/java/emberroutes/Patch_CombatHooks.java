@@ -27,7 +27,7 @@ import zombie.ui.UIManager;
  *       退出时补齐踩踏/推搡判定与 {@code PlayedSwingSound} 清理；仅在 {@code OnAnimEvent_*} 回调窗口瞬开 {@code forceLocalForCombat} 复用 100% 原版命中、音效、血迹、曳光与耐久结算；</li>
  *   <li><b>C3（{@link BallisticsUpdate} + {@link AimingReticleGetX} + {@link AimingReticleGetY} + {@link CombatHighlightTarget} + {@link ReticleModeGuard}）</b>：
  *       为 {@code BallisticsController} 注入 {@code NpcVirtualAim} 逆投影屏幕准星，并屏蔽 NPC 触发的玩家屏幕高亮与准星模式篡改；</li>
- *   <li><b>C4（{@link MoodlesWiggleGuard}）</b>：屏蔽 NPC 攻击/射击对真玩家 {@code MoodlesUI} 的情绪摇晃；</li>
+ *   <li><b>C4（{@link MoodlesWiggleGuard}）</b>：屏蔽 NPC 攻击/射击对真玩家 {@code MoodlesUI} 的情绪摇晃（无参 {@code strictMatch=false} 同时拦截实例与静态 {@code MoodlesUI.wiggle} 重载，严禁添加 {@code @Patch.This}）；</li>
  *   <li><b>C7（{@link CombatCheckPvp}）</b>：硬隔离全部玩家↔NPC、NPC↔NPC 友伤（即使开启 {@code CoopPVP} 或霰弹散射）；</li>
  *   <li><b>HUD 进度条隔离（{@link BaseActionStopProgressGuard} + {@link BaseActionPerformProgressGuard}）</b>：
  *       隔离原版 {@code BaseAction.stop/perform} 对 {@code UIManager.getProgressBar(0)} 的无条件覆写；</li>
@@ -89,7 +89,7 @@ public final class Patch_CombatHooks {
                 if (savedTargetSq != null) {
                     npc.setAttackTargetSquare(savedTargetSq);
                 }
-                // 还原 SwipeStatePlayer.java:217-233 因保持 isLocalPlayer()==false 而跳过的音效变量与踩踏/推搡分支
+                // 还原 SwipeStatePlayer.java:215-228 因保持 isLocalPlayer()==false 而跳过的音效变量与踩踏/推搡分支
                 HandWeapon weapon = npc.getAttackVars().getWeapon(npc);
                 boolean shoveNow = npc.isDoShove() || wasDoShove;
                 if (!shoveNow && weapon != null && !weapon.isRanged()) {

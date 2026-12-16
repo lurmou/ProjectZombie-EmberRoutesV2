@@ -30,12 +30,12 @@
 - **网格框选禁信 `worldobjects[1]:getSquare()`**：室内右键射线先命中前景半透明切面墙/屋顶导致跳墙角；空间选点必须统一用 `math.floor(screenToIsoX / screenToIsoY)` + 左键拖拽（`onMouseDownOutside / Move / Up`）。
 - **B42 `Translator.getText` 格式坑**：JSON 译文严禁写 `%d / %f / %s`（无参调 `getText` 必抛 `MissingFormatArgumentException`，传 Lua `Double` 必抛类型不匹配），统一用 `%1..%9` 传字符串参数。
 - **B42 原版战斗 7 大引擎红线（C1–C7，严禁凭猜测设魔法倍率）**：
-  * **C1（`SwipeStatePlayer` `isLocalPlayer` 命中/音效门控）**：`SwipeStatePlayer.java:293,300,316,341,348,355` 依赖 `owner.isLocalPlayer()`，但 `enter()` 第 `#L206` 会清理真玩家鼠标拖拽；`IsoNPC` 必须在 `updateAnimPlayer()` 动画事件派发期短暂置 `inAnimEventDispatch = true`，而在 `enter()` 期保持 `isLocalPlayer() == false`；
-  * **C2（`SwipeStatePlayer.enter` 强设 1x 倍速）**：`SwipeStatePlayer.java:164-166` 无条件调用 `UIManager.speedControls.SetCurrentGameSpeed(1)`；必须在 `IsoNPC.update()` 用 `try/finally` 保存并恢复游戏倍速；
-  * **C3（`BallisticsController` 绑死真玩家准星与屏幕高亮）**：`BallisticsController.java:95-102` 读 `AimingReticle` 鼠标坐标且 `CombatManager.java:2188,2235,2401` 校验 `isValidTarget` 并调 `highlightTarget`；须由 `Patch_BallisticsController` 注入 `NPCVirtualAim` 虚拟准星，并在 `Patch_CombatManager` 对 `IsoNPC` 屏蔽 `highlightTarget`；
-  * **C4（`CombatManager` 抖动玩家 Moodles）**：`CombatManager.java:949-1058` 在 NPC 疲惫挥刀时调用 `MoodlesUI.getInstance().wiggle`，须对 `IsoNPC` 屏蔽；
-  * **C5（`UIManager.getPicked` 与 `DoAttack` 静态主角指针）**：`SwipeStatePlayer.java:136-145` 在 `isLocalPlayer()` 时覆盖 `attackTargetSquare`（须在 `SwipeStatePlayerEnter` 按 `savedTargetSq` 保住预先锁定的目标格）；`IsoPlayer.updateInternal2:2292` / `IsoLivingCharacter.java:118-145` 中通过按 `this` 与 `isNpc()` 走非静态主键扣弹及发射结算（严禁在整个 `DoAttack()` 外层切换 `IsoPlayer.setInstance(npc)` 污染第三方 Lua 事件 `getPlayer()`）；
-  * **C6（地面踩踏受 `AutoProneAtk` 玩家设置阻塞）**：`SwipeStatePlayer.java:637-639` 检查 `!owner.isManualFloorAtkButtonDown()`；`IsoNPC` 须通过 `NpcNullInputComponent` 武装带 TTL 的 `combatManualFloorAtkIntent` / `combatMeleeButtonIntent` 直到下一帧 `SwipeStatePlayerEnter.exit()` 消费；
+  * **C1（`SwipeStatePlayer` `isLocalPlayer` 命中/音效门控）**：`SwipeStatePlayer.java:291,298,314,339,346,353,362` 依赖 `owner.isLocalPlayer()`，但 `enter()` 第 `#L205` 会清理真玩家鼠标拖拽；`IsoNPC` 必须在 `updateAnimPlayer()` 动画事件派发期短暂置 `inAnimEventDispatch = true`，而在 `enter()` 期保持 `isLocalPlayer() == false`；
+  * **C2（`SwipeStatePlayer.enter` 强设 1x 倍速）**：`SwipeStatePlayer.java:163` 无条件调用 `UIManager.speedControls.SetCurrentGameSpeed(1)`；必须在 `IsoNPC.update()` 用 `try/finally` 保存并恢复游戏倍速；
+  * **C3（`BallisticsController` 绑死真玩家准星与屏幕高亮）**：`BallisticsController.java:95-102` 读 `AimingReticle` 鼠标坐标且 `CombatManager.java:2248,2296,2301,2305` 校验 `isValidTarget` 并调 `highlightTarget`；须由 `Patch_BallisticsController` 注入 `NPCVirtualAim` 虚拟准星，并在 `Patch_CombatManager` 对 `IsoNPC` 屏蔽 `highlightTarget`；
+  * **C4（`CombatManager` 抖动玩家 Moodles）**：`CombatManager.java:827-927` 在 NPC 疲惫/疼痛/恐慌挥刀时调用静态重载 `MoodlesUI.wiggle(owner, MoodleType.*)`，须对 `IsoNPC` 屏蔽（`MoodlesWiggleGuard` 保持无参 `strictMatch=false` 严禁加 `@Patch.This` 以同时拦截静态与实例重载）；
+  * **C5（`UIManager.getPicked` 与 `DoAttack` 静态主角指针）**：`SwipeStatePlayer.java:137-146` 在 `isLocalPlayer()` 时覆盖 `attackTargetSquare`（须在 `SwipeStatePlayerEnter` 按 `savedTargetSq` 保住预先锁定的目标格）；`IsoPlayer.updateInternal2:2292` / `IsoLivingCharacter.java:118-145` 中通过按 `this` 与 `isNpc()` 走非静态主键扣弹及发射结算（严禁在整个 `DoAttack()` 外层切换 `IsoPlayer.setInstance(npc)` 污染第三方 Lua 事件 `getPlayer()`）；
+  * **C6（地面踩踏受 `AutoProneAtk` 玩家设置阻塞）**：`SwipeStatePlayer.java:635-637` 检查 `!owner.isManualFloorAtkButtonDown()`；`IsoNPC` 须通过 `NpcNullInputComponent` 武装带 TTL 的 `combatManualFloorAtkIntent` / `combatMeleeButtonIntent` 直到下一帧 `SwipeStatePlayerEnter.exit()` 消费；
   * **C7（`CombatCheckPvp` 硬阻断友伤）**：单人原版 `CombatManager.checkPVP` 对非玩家/NPC 在部分标志组合下由 `Patch_CombatHooks.CombatCheckPvp` 硬锁 `false` 阻断全部玩家↔NPC、NPC↔NPC 友伤（含霰弹散射），由 `CheckPvpContractTest` 锁定该契约。
 
 ---

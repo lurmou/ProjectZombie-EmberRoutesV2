@@ -48,7 +48,6 @@ import zombie.iso.objects.IsoWheelieBin;
 import zombie.iso.objects.IsoWorldInventoryObject;
 import zombie.scripting.objects.Item;
 import zombie.scripting.objects.ItemTag;
-import zombie.util.list.PZArrayList;
 
 /**
  * 据点全楼层世界容器增量聚合索引（对标 AE2 {@code StorageService + StorageBusPart + TickManagerService + KeyCounter}）：
@@ -1109,7 +1108,7 @@ public final class WarehouseFastIndex {
         if (sq == null) {
             return null;
         }
-        PZArrayList<IsoObject> objects = sq.getObjects();
+        List<IsoObject> objects = sq.getObjects();
         if (objects == null) {
             return null;
         }
@@ -1152,7 +1151,7 @@ public final class WarehouseFastIndex {
         if (sq == null) {
             return null;
         }
-        PZArrayList<IsoObject> objects = sq.getObjects();
+        List<IsoObject> objects = sq.getObjects();
         if (objects == null) {
             return null;
         }
@@ -1698,7 +1697,7 @@ public final class WarehouseFastIndex {
     private static boolean scanSquareInternal(SettlementState s, IsoGridSquare sq, boolean urgentWake) {
         int x = sq.getX(), y = sq.getY(), z = sq.getZ();
         long sqKey = ContainerDirtyQueue.packCoord(x, y, z);
-        PZArrayList<IsoObject> objects = sq.getObjects();
+        List<IsoObject> objects = sq.getObjects();
         Set<String> seenIds = new HashSet<>();
         Map<String, Integer> stackOrdinals = new HashMap<>();
         boolean changed = false;
