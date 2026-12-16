@@ -8,9 +8,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LUA_ROOT = ROOT / "Contents" / "mods" / "EmberRoutes" / "42" / "media" / "lua"
 JAVA_ROOT = ROOT / "java-src" / "src" / "main" / "java" / "emberroutes"
 
-BLOCK_COMMENT_RE = re.compile(r"--\[(=*)\[.*?\]\1\]", re.DOTALL)
-LINE_COMMENT_RE = re.compile(r"--[^\n]*")
-REQUIRE_RE = re.compile(r"""require\s*\(?\s*["']([^"']+)["']\s*\)?""")
+# String literals are replaced by quoted index placeholders ("0", "1", ...)
+# in the cleaned source, so require targets can be recovered from the
+# literal table while pattern checks never see string contents.
+REQUIRE_RE = re.compile(r"""\brequire\s*\(?\s*"(\d+)"\s*\)?""")
+LONG_BRACKET_OPEN_RE = re.compile(r"\[(=*)\[")
 EVENTS_ADD_RE = re.compile(r"\bEvents\s*\.\s*[A-Za-z0-9_]+\s*\.\s*Add\s*\(")
 DISABLE_MENU_WRITE_RE = re.compile(r"\bdisableWorldMenu\s*=(?!=)")
 GLOBAL_RESET_RE = re.compile(r"\bEmberRoutesJava\s*\.\s*reset\s*\(")
@@ -44,9 +46,112 @@ DOMAIN_RANK = {
 }
 
 
-def strip_lua_comments(src: str) -> str:
-    src = BLOCK_COMMENT_RE.sub("", src)
-    return LINE_COMMENT_RE.sub("", src)
+def _blank(text: str) -> str:
+    return "".join("\n" if c == "\n" else " " for c in text)
+
+
+def _long_bracket_end(src: str, start: int) -> tuple[int, str] | None:
+    """If a long bracket [=*[ opens at start, return (end_index, content)."""
+    m = LONG_BRACKET_OPEN_RE.match(src, start)
+    if not m:
+        return None
+    close = "]" + m.group(1) + "]"
+    content_start = m.end()
+    # Lua drops a newline immediately after the opening bracket.
+    if src.startswith("\r\n", content_start):
+        content_start += 2
+    elif src.startswith("\n", content_start):
+        content_start += 1
+    idx = src.find(close, content_start)
+    if idx == -1:
+        return len(src), src[content_start:]
+    return idx + len(close), src[content_start:idx]
+
+
+def scan_lua(src: str) -> tuple[str, list[str]]:
+    """Blank comments and string contents; return (clean, require targets).
+
+    A regex-only comment strip is not string-aware: "--" inside a string
+    hid the rest of the line from every check, "--[[" inside a string hid
+    following lines, and violation-shaped text inside a string was a
+    false positive. Long-string requires (require[[mod]]) were missed.
+    """
+    out: list[str] = []
+    literals: list[str] = []
+    i, n = 0, len(src)
+    while i < n:
+        if src.startswith("--", i):
+            long = _long_bracket_end(src, i + 2)
+            if long is not None:
+                end, _ = long
+                out.append(_blank(src[i:end]))
+                i = end
+            else:
+                nl = src.find("\n", i)
+                end = n if nl == -1 else nl
+                out.append(_blank(src[i:end]))
+                i = end
+        elif src[i] in "\"'":
+            quote = src[i]
+            j = i + 1
+            chars: list[str] = []
+            while j < n and src[j] != quote and src[j] != "\n":
+                if src[j] == "\\" and j + 1 < n:
+                    chars.append(src[j + 1])
+                    j += 2
+                else:
+                    chars.append(src[j])
+                    j += 1
+            end = j + 1 if j < n and src[j] == quote else j
+            out.append(f'"{len(literals)}"')
+            literals.append("".join(chars))
+            i = end
+        elif src[i] == "[" and (long := _long_bracket_end(src, i)) is not None:
+            end, content = long
+            out.append(f'"{len(literals)}"')
+            literals.append(content)
+            i = end
+        else:
+            out.append(src[i])
+            i += 1
+    clean = "".join(out)
+    reqs = [literals[int(m)] for m in REQUIRE_RE.findall(clean)]
+    return clean, reqs
+
+
+def strip_java_comments_and_strings(src: str) -> str:
+    """Blank // and /* */ comments, string/char literals and text blocks,
+    so a Patch_ mention in a comment or string is not a layer violation."""
+    out: list[str] = []
+    i, n = 0, len(src)
+    while i < n:
+        if src.startswith("//", i):
+            nl = src.find("\n", i)
+            end = n if nl == -1 else nl
+            out.append(_blank(src[i:end]))
+            i = end
+        elif src.startswith("/*", i):
+            idx = src.find("*/", i + 2)
+            end = n if idx == -1 else idx + 2
+            out.append(_blank(src[i:end]))
+            i = end
+        elif src.startswith('\"\"\"', i):
+            idx = src.find('\"\"\"', i + 3)
+            end = n if idx == -1 else idx + 3
+            out.append(_blank(src[i:end]))
+            i = end
+        elif src[i] in "\"'":
+            quote = src[i]
+            j = i + 1
+            while j < n and src[j] != quote and src[j] != "\n":
+                j += 2 if src[j] == "\\" else 1
+            end = j + 1 if j < n and src[j] == quote else j
+            out.append(_blank(src[i:end]))
+            i = end
+        else:
+            out.append(src[i])
+            i += 1
+    return "".join(out)
 
 
 def extract_target_domain(mod_name: str) -> str | None:
@@ -102,8 +207,7 @@ def check_lua_boundaries() -> list[str]:
         side = parts[0]
         mod_key = "/".join(parts[1:])[:-4]
         domain = parts[2] if len(parts) >= 4 else None
-        clean = strip_lua_comments(lf.read_text(encoding="utf-8"))
-        reqs = REQUIRE_RE.findall(clean)
+        clean, reqs = scan_lua(lf.read_text(encoding="utf-8"))
         req_graph[mod_key] = [r for r in reqs if r.startswith("EmberRoutes/")]
 
         if side == "shared":
@@ -169,7 +273,7 @@ def check_java_boundaries() -> list[str]:
         if not sub.is_dir():
             continue
         for jf in sorted(sub.rglob("*.java")):
-            text = jf.read_text(encoding="utf-8")
+            text = strip_java_comments_and_strings(jf.read_text(encoding="utf-8"))
             if "emberroutes.EmberRoutesBridge" in text or "Patch_" in text:
                 errors.append(f"[java-layer] {jf.relative_to(ROOT)} must not depend on Bridge or Patch_*")
     return errors
