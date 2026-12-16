@@ -14,12 +14,15 @@ LOG_PREFIX_RE = re.compile(
     r"^(?:\[\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\]\s*)?(?:LOG|WARN|ERROR)\s*:\s*\S+\s+f:\d+(?:\s+at\s+[^>]+)?\s*>\s*"
 )
 ERROR_START_RE = re.compile(
-    r"(?:^ERROR:|\bERROR:\s|\bException\b|\bError:|STACK TRACE|Callframe at:|attempted index:|Caused by:)"
+    # \w*Exception / \w*Error: qualified Java names (NullPointerException,
+    # OutOfMemoryError) have no word boundary before Exception/Error.
+    r"(?:^ERROR:|\bERROR:\s|\w*Exception\b|\w*Error:|STACK TRACE|Callframe at:|attempted index:|Caused by:)"
 )
 STACK_CONT_RE = re.compile(
     r"^(?:\s+at\s+|\s*Caused by:|\s*\.\.\.\s+\d+\s+more|\s*function:\s+.*line\s+#|\s*---|\s*\[ZB\]|\s*$)"
 )
 WARN_RE = re.compile(r"^WARN\s*:|\[\d{2}-\d{2}-\d{2}[^\]]+\]\s*WARN\s*:")
+LEVEL_RE = re.compile(r"^(?:\[\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\]\s*)?(LOG|WARN|ERROR)\s*:")
 EMBER_RE = re.compile(r"\[EmberRoutes\]|\[EmberUI\]|emberroutes", re.I)
 HIGH_FREQ_TAG_RE = re.compile(r"(\[EmberRoutes\]\[[A-Z0-9_]+\]\s+[A-Z0-9_]+)")
 NUM_NORM_RE = re.compile(r"-?\d+(?:\.\d+)?")
@@ -56,7 +59,7 @@ def distill_log(path: Path, full: bool = False, tail_count: int = 15) -> str:
     lines = raw_lines[start_idx:]
 
     error_counts: OrderedDict[str, list] = OrderedDict()
-    warn_counts: OrderedDict[str, int] = OrderedDict()
+    warn_counts: OrderedDict[str, list] = OrderedDict()  # normalized sig -> [count, first exemplar]
     ember_milestones: list[str] = []
     ember_diag_counts: Counter = Counter()
     ember_recent: list[str] = []
@@ -67,7 +70,12 @@ def distill_log(path: Path, full: bool = False, tail_count: int = 15) -> str:
         raw = lines[i]
         stripped = strip_prefix(raw)
 
-        if ERROR_START_RE.search(raw) and "111ERROR: not adding suspicious zone" not in raw:
+        level_m = LEVEL_RE.match(raw)
+        # An explicit LOG/WARN level wins over keywords in the message:
+        # "Exception handler installed" is not an error. Bare stack lines
+        # (Caused by:/Callframe) carry no level and still match.
+        is_error = ERROR_START_RE.search(raw) and not (level_m and level_m.group(1) in ("LOG", "WARN"))
+        if is_error and "111ERROR: not adding suspicious zone" not in raw:
             block = [f"L{start_idx + i + 1}: {raw}"]
             j = i + 1
             while j < n and j < i + 30:
@@ -80,7 +88,12 @@ def distill_log(path: Path, full: bool = False, tail_count: int = 15) -> str:
                         break
                 else:
                     break
-            sig = NUM_NORM_RE.sub("#", stripped)
+            # Fingerprint = normalized message + normalized stack, so the
+            # same first line from different call sites stays separate
+            # while repeats differing only in numbers/line refs merge.
+            sig = "\n".join(
+                NUM_NORM_RE.sub("#", re.sub(r"^L\d+: ", "", b)) for b in block
+            )
             if sig not in error_counts:
                 error_counts[sig] = [1, block]
             else:
@@ -89,7 +102,11 @@ def distill_log(path: Path, full: bool = False, tail_count: int = 15) -> str:
             continue
 
         if WARN_RE.search(raw):
-            warn_counts[stripped] = warn_counts.get(stripped, 0) + 1
+            wsig = NUM_NORM_RE.sub("#", stripped)
+            if wsig in warn_counts:
+                warn_counts[wsig][0] += 1
+            else:
+                warn_counts[wsig] = [1, stripped]
 
         if EMBER_RE.search(raw):
             m = HIGH_FREQ_TAG_RE.search(stripped)
@@ -118,8 +135,10 @@ def distill_log(path: Path, full: bool = False, tail_count: int = 15) -> str:
             out.extend("  " + b for b in block[1:])
 
     if warn_counts:
-        out.append("\n--- WARNINGS (deduped) ---")
-        for msg, cnt in list(warn_counts.items())[:25]:
+        out.append("\n--- WARNINGS (deduped, top 25 by count) ---")
+        # Sort by frequency (stable: first-seen breaks ties); truncating in
+        # first-seen order hid the most frequent warning behind singletons.
+        for cnt, msg in sorted(warn_counts.values(), key=lambda v: -v[0])[:25]:
             out.append(f"  [x{cnt}] {msg}")
 
     if ember_milestones:
@@ -149,9 +168,11 @@ def main() -> None:
     p.add_argument("--all", action="store_true", help="Include entire file instead of last boot slice")
     p.add_argument("--tail", type=int, default=15, help="Number of trailing Ember lines to keep")
     args = p.parse_args()
+    if args.tail < 0:
+        p.error("--tail must be >= 0")
 
     target = latest_debuglog(DEFAULT_LOGS_DIR) if args.debuglog else (Path(args.log_file) if args.log_file else DEFAULT_CONSOLE)
-    if not target.exists():
+    if not target.is_file():
         print(f"Log file not found: {target}", file=sys.stderr)
         sys.exit(2)
     print(distill_log(target, full=args.all, tail_count=args.tail))
