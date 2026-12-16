@@ -6,12 +6,100 @@ local SettlementStore = {}
 local MODDATA_KEY = "EmberRoutes.Settlements"
 local listeners = {}
 
-local function getRoot()
-    local root = ModData.getOrCreate(MODDATA_KEY)
-    if type(root.nextSeq) ~= "number" then root.nextSeq = 1 end
+-- ModData 是跨版本/跨存档的持久状态，读到的内容不保证满足当前不变量
+-- （旧版本、部分写入、手工改档都可能留下坏形态）。getRoot 在每次访问时
+-- 做幂等修复：ID 分配器不得与已有记录撞号、order 与 settlements 必须
+-- 互相一致，否则新建会静默覆盖旧据点、孤儿记录对列表与重叠检查不可见。
+-- 序号上限取 double 精确整数界：超过后 +1 不再变化，必然撞号。
+local MAX_SEQ = 9007199254740991
+
+local function seqOfId(id)
+    if type(id) ~= "string" then return nil end
+    local digits = string.match(id, "^S(%d+)$")
+    if not digits then return nil end
+    return tonumber(digits)
+end
+
+local function repairRoot(root)
     if type(root.settlements) ~= "table" then root.settlements = {} end
     if type(root.order) ~= "table" then root.order = {} end
+
+    -- 非表记录直接丢弃（更新路径对它赋值会崩）；非字符串键尝试按
+    -- record.id 重新挂键，救不回的丢弃；record.id 以键为准。
+    local rekey = {}
+    local maxSeq = 0
+    for id, record in pairs(root.settlements) do
+        if type(record) ~= "table" then
+            root.settlements[id] = nil
+        elseif type(id) ~= "string" then
+            if type(record.id) == "string" and root.settlements[record.id] == nil then
+                rekey[#rekey + 1] = { from = id, to = record.id, record = record }
+            else
+                root.settlements[id] = nil
+            end
+        end
+    end
+    for i = 1, #rekey do
+        root.settlements[rekey[i].from] = nil
+        if root.settlements[rekey[i].to] == nil then
+            root.settlements[rekey[i].to] = rekey[i].record
+        end
+    end
+    for id, record in pairs(root.settlements) do
+        record.id = id
+        if type(record.name) ~= "string" or record.name == "" then
+            local seq = seqOfId(id)
+            record.name = seq and ("Settlement #" .. tostring(seq)) or ("Settlement " .. id)
+        end
+        local seq = seqOfId(id)
+        if seq and seq <= MAX_SEQ and seq > maxSeq then maxSeq = seq end
+    end
+
+    -- order 去重、去悬空；不在 order 中的记录按序号补回末尾，
+    -- 否则它对 list/findOverlappingSettlement/reconcile 全部不可见。
+    local seen = {}
+    local order = {}
+    for i = 1, #root.order do
+        local id = root.order[i]
+        if type(id) == "string" and root.settlements[id] and not seen[id] then
+            seen[id] = true
+            order[#order + 1] = id
+        end
+    end
+    local orphans = {}
+    for id in pairs(root.settlements) do
+        if not seen[id] then orphans[#orphans + 1] = id end
+    end
+    if #orphans > 0 then
+        table.sort(orphans, function(a, b)
+            local sa, sb = seqOfId(a), seqOfId(b)
+            if sa and sb and sa ~= sb then return sa < sb end
+            if sa and not sb then return true end
+            if sb and not sa then return false end
+            return a < b
+        end)
+        for i = 1, #orphans do
+            order[#order + 1] = orphans[i]
+        end
+    end
+    root.order = order
+
+    -- nextSeq 必须是大于全部已有序号的整数：重置/NaN/无穷/小数/超精确界
+    -- 都会让新建撞号覆盖旧记录（或生成 S1.5/Snan 之类不可解析的 ID）。
+    -- 有限小数保留量级取整，避免无谓复用已删除记录的序号。
+    local ns = root.nextSeq
+    if type(ns) ~= "number" or ns ~= ns or ns == math.huge or ns == -math.huge or ns > MAX_SEQ then
+        ns = maxSeq + 1
+    else
+        ns = math.floor(ns)
+        if ns <= maxSeq then ns = maxSeq + 1 end
+    end
+    root.nextSeq = ns
     return root
+end
+
+local function getRoot()
+    return repairRoot(ModData.getOrCreate(MODDATA_KEY))
 end
 
 local function notifyChanged()
@@ -52,7 +140,10 @@ function SettlementStore.toFlatRects(areas)
         local idx = 1
         for i = 1, #areas do
             local r = areas[i]
-            if r then
+            -- 只同步合法矩形：存档里的超大/小数/缺字段矩形若原样进 Java，
+            -- syncSettlementAreas 会按 w*h 逐格扫描（无上限校验），可挂死；
+            -- 缺字段还会留下空洞让后续矩形错位。合法性与 commit 同一标准。
+            if r and Geometry.valid(r) then
                 flat[idx] = r.x
                 flat[idx + 1] = r.y
                 flat[idx + 2] = r.w
@@ -66,7 +157,14 @@ end
 
 local function syncToJava(record)
     if EmberRoutesJava and record then
-        EmberRoutesJava.syncSettlementAreas(record.id, SettlementStore.toFlatRects(record.areas))
+        local flat = SettlementStore.toFlatRects(record.areas)
+        -- commit 已保证 <= MAX_AREAS；存档修复路径（reconcile）没有这道
+        -- 门，同步量在此封顶，避免坏存档让 Java 扫描无界增长。
+        local maxFlat = Geometry.MAX_AREAS * 4
+        for i = #flat, maxFlat + 1, -1 do
+            flat[i] = nil
+        end
+        EmberRoutesJava.syncSettlementAreas(record.id, flat)
     end
 end
 
@@ -135,11 +233,15 @@ function SettlementStore.commitSettlement(settlementId, name, areas)
     end
 
     local root = getRoot()
+    local record = settlementId and root.settlements[settlementId] or nil
+    if settlementId and not record then
+        -- 带 ID 是更新语义：记录已不存在（编辑期间被删）时报错，
+        -- 不得静默当新建再分配一个 ID，让用户以为改的是原据点。
+        return nil, "NOT_FOUND"
+    end
     if SettlementStore.findOverlappingSettlement(compacted, settlementId) ~= nil then
         return nil, "TERRITORY_OVERLAP"
     end
-
-    local record = settlementId and root.settlements[settlementId] or nil
     if record then
         if type(name) == "string" and name ~= "" then
             record.name = name
