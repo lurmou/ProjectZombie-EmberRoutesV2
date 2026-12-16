@@ -38,3 +38,20 @@
 - **零 GC 渲染**：`prerender / render` 阶段仅读预投影缓存，严禁每帧建表或扫描世界实体；关闭窗口必须对称释放监听与全局开关（如 `ISWorldObjectContextMenu.disableWorldMenu = false`）。
 - **双语词条门禁**：`Translate/CN` 与 `Translate/EN` 100% 成对同步；**统一使用 `%1..%9` 位置占位符（字面百分号写 `%%`），严禁在 JSON 译文中使用 `%d / %f / %s`**。每次构建必跑 `./build.ps1`。
 - **脱机原生 OpenGL 自检**：新增或修改 UI 面板布局后，必须运行 `./tools/preview-ui.ps1` 并回读导出的 CN/EN 帧缓冲截图核验无压字、无穿模、无溢出后方可交付实机测试。
+
+## 4. 代码智能与提效工具（三件套入口）
+
+效率纪律由三件已入库的工具共同承担，大规模读码或重构前先读
+[.agents/rules/code-intelligence-tooling.md](.agents/rules/code-intelligence-tooling.md)
+全文，本节只作入口地图，不重复其避坑铁律：
+
+1. **自有仓符号级检索（Serena MCP）**：先激活项目，大文件先看符号目录再精准摘取方法，
+   禁止整文件分片乱读；改完 Java/Lua 立即跑单文件诊断，不等全量构建暴露类型错误。
+   Java 查引用带前导 `/`、Lua 用扁平符号名等实测铁律以规范文件为准。
+2. **原版大仓文本 + 结构检索（`rg` + `ast-grep`）**：原版反编译源码与 Lua 用 `rg`
+   全文检索，方法调用与继承关系用 `ast-grep` 的 YAML `kind:` 规则结构化审计；
+   严禁对原版目录启用 Serena，严禁把大体积 JSON 原样灌入上下文。原版字节码速查、
+   日志提纯、Lua 全局存根等专属工具见规范文件第 3 节。
+3. **Stop 轻门禁（`.agents/hooks.json` → `tools/stop_gate_hook.py`）**：按脏文件触发
+   秒级检查，AI 停下前自动拦截；它补全量构建之不足，不替代 `./build.ps1`
+   与实机验收。
