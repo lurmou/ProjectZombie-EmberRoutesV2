@@ -15,6 +15,14 @@ jobs:
       - name: Check CN/EN translations
         run: python3 tools/check_i18n.py
 
+  architecture:
+    name: Architecture boundaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check Lua/Java layered DAG boundaries
+        run: python3 tools/check_arch.py
+
   duplication:
     name: Duplication report (advisory)
     runs-on: ubuntu-latest

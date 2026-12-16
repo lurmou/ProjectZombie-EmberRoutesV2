@@ -51,7 +51,13 @@ def main() -> None:
         or p.lower().endswith((".lua", ".java"))
         for p in dirty_paths
     )
-    need_arch = any(p.lower().endswith(".lua") for p in dirty_paths)
+    # check_arch also enforces Java layering, so a Java-only change must
+    # trigger it too; editing a checker itself re-runs both gates.
+    need_arch = any(
+        p.lower().endswith((".lua", ".java"))
+        or p.lower().endswith(("tools/check_arch.py", "tools/check_i18n.py"))
+        for p in dirty_paths
+    )
 
     failures = []
     if need_i18n:
