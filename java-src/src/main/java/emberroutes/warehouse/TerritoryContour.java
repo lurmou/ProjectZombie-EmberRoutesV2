@@ -171,19 +171,6 @@ public final class TerritoryContour {
             int[] r = rects.get(0);
             return new int[]{r[0], r[1], r[0] + r[2], r[1] + r[3]};
         }
-        if (rects.size() > 24) {
-            int[] out = new int[rects.size() * 4];
-            for (int i = 0; i < rects.size(); i++) {
-                int[] r = rects.get(i);
-                int base = i * 4;
-                out[base] = r[0];
-                out[base + 1] = r[1];
-                out[base + 2] = r[0] + r[2];
-                out[base + 3] = r[1] + r[3];
-            }
-            return out;
-        }
-
         TreeSet<Integer> xs = new TreeSet<>();
         TreeSet<Integer> ys = new TreeSet<>();
         for (int i = 0; i < rects.size(); i++) {
@@ -196,16 +183,37 @@ public final class TerritoryContour {
         int[] xArr = xs.stream().mapToInt(Integer::intValue).toArray();
         int[] yArr = ys.stream().mapToInt(Integer::intValue).toArray();
 
-        int[] buf = new int[(xArr.length - 1) * (yArr.length - 1) * 4];
+        // 坐标压缩后的基本格（elementary cells）：所有矩形边都落在格线上，
+        // 每格要么全覆盖要么全不覆盖，相邻 Quad 共享完整边段、无 T 型顶点。
+        // 不设矩形数上限回退：旧实现超过 24 个规约矩形时直接返回规约矩形，
+        // 长边中点落入邻居顶点即 T 型接缝，与本类「无裂缝」保证矛盾（领地上限
+        // 128 个区域时很容易超过 24）。逐带扫描活跃区间代替逐格 containsPoint，
+        // 成本 O(带数 × (矩形数 + 列数))，128 个区域时约 10 万次简单比较。
+        List<int[]> byX = new ArrayList<>(rects);
+        byX.sort(Comparator.comparingInt(r -> r[0]));
+        int[] buf = new int[Math.max(16, rects.size() * 16)];
         int count = 0;
+        List<int[]> active = new ArrayList<>(rects.size());
         for (int yi = 0; yi < yArr.length - 1; yi++) {
             int y1 = yArr[yi], y2 = yArr[yi + 1];
+            active.clear();
+            for (int i = 0; i < byX.size(); i++) {
+                int[] r = byX.get(i);
+                if (r[1] <= y1 && y1 < r[1] + r[3]) {
+                    active.add(r);
+                }
+            }
+            int ai = 0;
             for (int xi = 0; xi < xArr.length - 1; xi++) {
-                int x1 = xArr[xi], x2 = xArr[xi + 1];
-                if (containsPoint(rects, x1, y1)) {
+                int x1 = xArr[xi];
+                while (ai < active.size() && active.get(ai)[0] + active.get(ai)[2] <= x1) {
+                    ai++;
+                }
+                if (ai < active.size() && active.get(ai)[0] <= x1) {
+                    if (count + 4 > buf.length) buf = Arrays.copyOf(buf, buf.length * 2);
                     buf[count++] = x1;
                     buf[count++] = y1;
-                    buf[count++] = x2;
+                    buf[count++] = xArr[xi + 1];
                     buf[count++] = y2;
                 }
             }
