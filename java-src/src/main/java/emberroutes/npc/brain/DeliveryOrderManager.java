@@ -6,6 +6,7 @@ import emberroutes.warehouse.SmartSlot;
 import emberroutes.warehouse.WarehouseFastIndex;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +67,9 @@ public final class DeliveryOrderManager {
         }
     }
 
+    /** 每据点保留的终态订单上限，与 {@link #listOrders} 的最近 50 条窗口对齐。 */
+    private static final int MAX_RETAINED_TERMINAL_ORDERS_PER_SETTLEMENT = 50;
+
     private static final Map<String, DeliveryOrder> ORDERS_BY_ID = new LinkedHashMap<>();
     private static long nextOrderSeq = 1L;
 
@@ -102,6 +106,7 @@ public final class DeliveryOrderManager {
         DeliveryOrder order = new DeliveryOrder(
                 orderId, settlementId, playerIndex, fullType, count, simTime, targetPickupOutContainerId);
         ORDERS_BY_ID.put(orderId, order);
+        pruneTerminalOrders(settlementId);
         SmartObjectRegistry.markAuctionDirty(settlementId);
         return orderId;
     }
@@ -136,6 +141,7 @@ public final class DeliveryOrderManager {
         }
         order.status = OrderStatus.CANCELLED;
         order.assignedNpcId = null;
+        pruneTerminalOrders(order.settlementId);
         return true;
     }
 
@@ -182,6 +188,7 @@ public final class DeliveryOrderManager {
         DeliveryOrder o = getOrder(orderId);
         if (o != null && o.status != OrderStatus.CANCELLED) {
             o.status = OrderStatus.COMPLETED;
+            pruneTerminalOrders(o.settlementId);
         }
     }
 
@@ -189,6 +196,7 @@ public final class DeliveryOrderManager {
         DeliveryOrder o = getOrder(orderId);
         if (o != null && o.status != OrderStatus.CANCELLED) {
             o.status = OrderStatus.FALLBACK_PICKUP_OUT;
+            pruneTerminalOrders(o.settlementId);
         }
     }
 
@@ -218,6 +226,39 @@ public final class DeliveryOrderManager {
         }
         o.assignedNpcId = null;
         o.status = fallbackPickupOut ? OrderStatus.FALLBACK_PICKUP_OUT : OrderStatus.COMPLETED;
+        pruneTerminalOrders(o.settlementId);
+    }
+
+    private static boolean isTerminal(OrderStatus status) {
+        return status == OrderStatus.COMPLETED
+                || status == OrderStatus.FALLBACK_PICKUP_OUT
+                || status == OrderStatus.CANCELLED;
+    }
+
+    /**
+     * 淘汰该据点超出保留窗口的最旧终态订单，活跃（PENDING/ASSIGNED）订单永不淘汰。
+     * 调用方均已持有类锁。保留最近 50 条终态可保证 {@link #listOrders} 窗口内容不变：
+     * 窗口内任一终态订单之后至多 49 条更新订单，故必在最近 50 条终态之内。
+     */
+    private static void pruneTerminalOrders(String settlementId) {
+        int terminalCount = 0;
+        for (DeliveryOrder o : ORDERS_BY_ID.values()) {
+            if (settlementId.equals(o.settlementId) && isTerminal(o.status)) {
+                terminalCount++;
+            }
+        }
+        int excess = terminalCount - MAX_RETAINED_TERMINAL_ORDERS_PER_SETTLEMENT;
+        if (excess <= 0) {
+            return;
+        }
+        Iterator<DeliveryOrder> it = ORDERS_BY_ID.values().iterator();
+        while (excess > 0 && it.hasNext()) {
+            DeliveryOrder o = it.next();
+            if (settlementId.equals(o.settlementId) && isTerminal(o.status)) {
+                it.remove();
+                excess--;
+            }
+        }
     }
 
     private static void applyDeliveredDelta(DeliveryOrder order, int delta) {
