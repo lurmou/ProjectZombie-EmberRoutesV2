@@ -13,6 +13,12 @@ local flagGuards, subscribedOnce = {}, {}
 local modDataScope, worldScope = nil, nil
 local modDataBooted, worldBooted = false, false
 local activeModules, stageBuckets, pausedHandlers = {}, { {}, {}, {}, {}, {} }, {}
+-- Modules whose world start was attempted this boot, in start order. Teardown
+-- compensates exactly this set (reverse order), so a failure part-way through
+-- onWorldReady/buildPipeline still runs onTeardown for every module that
+-- already started; activeModules alone is empty/partial until the pipeline
+-- is built. Cleared by teardown before the loop so re-entry cannot repeat it.
+local startedModules = {}
 local frameCounter, simTime = 0, 0.0
 local lastSlowLogMs, lastErrLogMs = {}, {}
 
@@ -171,7 +177,9 @@ end
 
 function Kernel.setBootOrder(idList)
     assert(type(idList) == "table", "setBootOrder requires table")
-    bootOrder = idList
+    -- Copy: later mutation of the caller's table must not reorder boot.
+    bootOrder = {}
+    for i = 1, #idList do bootOrder[i] = idList[i] end
 end
 
 function Kernel.exposeApi(name, value)
@@ -195,7 +203,7 @@ local function orderedModules()
     if bootOrder then
         for i = 1, #bootOrder do
             local idx = moduleIdx[bootOrder[i]]
-            if idx then ordered[#ordered + 1] = modules[idx]; seen[bootOrder[i]] = true end
+            if idx and not seen[bootOrder[i]] then ordered[#ordered + 1] = modules[idx]; seen[bootOrder[i]] = true end
         end
     end
     for i = 1, #modules do
@@ -278,10 +286,15 @@ function Kernel.onWorldReady()
     if not modDataBooted then Kernel.onInitModData(false) end
     local scope = createScope("world")
     worldScope, worldBooted = scope, true
+    startedModules = {}
     local ordered = orderedModules()
     local ok, err = pcall(function()
         for i = 1, #ordered do
             local m = ordered[i]
+            -- Record before calling: a module that throws part-way through
+            -- onWorldReady may hold non-scope state its onTeardown clears
+            -- (all current onTeardown implementations are idempotent).
+            startedModules[#startedModules + 1] = m
             if type(m.onWorldReady) == "function" then
                 m.onWorldReady(scope:scope("module:" .. m.id))
             end
@@ -359,7 +372,8 @@ function Kernel.dispatchTickPaused()
 end
 
 function Kernel.teardown()
-    local prevActive = activeModules
+    local prevStarted = startedModules
+    startedModules = {}
     local ws, ms = worldScope, modDataScope
     worldScope, modDataScope = nil, nil
     worldBooted, modDataBooted = false, false
@@ -367,8 +381,8 @@ function Kernel.teardown()
 
     if ws and not ws.disposed then ws:dispose() end
     if ms and not ms.disposed then ms:dispose() end
-    for i = #prevActive, 1, -1 do
-        local m = prevActive[i]
+    for i = #prevStarted, 1, -1 do
+        local m = prevStarted[i]
         if type(m.onTeardown) == "function" then safeCall("onTeardown:" .. m.id, m.onTeardown) end
     end
     if EmberRoutesJava and EmberRoutesJava.reset then EmberRoutesJava.reset() end
