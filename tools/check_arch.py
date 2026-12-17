@@ -13,24 +13,31 @@ LUA_STUB = ROOT / "java-src" / "lua-stubs" / "EmberRoutes_Java_Globals.lua"
 # String literals are replaced by quoted index placeholders ("0", "1", ...)
 # in the cleaned source, so require targets can be recovered from the
 # literal table while pattern checks never see string contents.
-REQUIRE_RE = re.compile(r"""\brequire\s*\(?\s*"(\d+)"\s*\)?""")
+#
+# Lua access forms are interchangeable (5.1 manual §2.3/§2.5.8): a.name is
+# sugar for a["name"], v:name(...) for v.name(v, ...), and a literal key or
+# module name may be split with .. concatenation. Every rule below must
+# therefore recognise dot, bracket, colon and concatenated-literal forms
+# plus same-file aliases (local b = EmberRoutesJava), or the bracketed
+# spelling silently bypasses the gate. Dynamic names (variables, calls)
+# and aliases passed in as parameters or across files are not tracked.
+LITERAL_CHAIN = r'"\d+"(?:\s*\.\.\s*"\d+")*'
 LONG_BRACKET_OPEN_RE = re.compile(r"\[(=*)\[")
-EVENTS_ADD_RE = re.compile(r"\bEvents\s*\.\s*[A-Za-z0-9_]+\s*\.\s*Add\s*\(")
 DISABLE_MENU_WRITE_RE = re.compile(r"\bdisableWorldMenu\s*=(?!=)")
-GLOBAL_RESET_RE = re.compile(r"\bEmberRoutesJava\s*\.\s*reset\s*\(")
+HOT_EVENTS = ("OnTick", "OnTickEvenPaused", "LoadGridsquare", "ReuseGridsquare")
 # EmberRoutesJava is EmberRoutesBridge exposed reflectively (Main.java
 # Exposer.exposeClass), so a Lua reference to a method that does not exist
 # is nil at runtime and only fails when that code path runs in game.
-BRIDGE_DOT_RE = re.compile(r"\bEmberRoutesJava\s*\.\s*([A-Za-z_]\w*)")
-BRIDGE_INDEX_RE = re.compile(r'\bEmberRoutesJava\s*\[\s*"(\d+)"\s*\]')
-BRIDGE_ALIAS_RE = re.compile(r"\b([A-Za-z_]\w*)\s*=(?!=)\s*EmberRoutesJava\b(?!\s*[.\[])")
-JAVA_PUBLIC_STATIC_RE = re.compile(
-    r"\bpublic\s+static\s+(?:<[^>]+>\s+)?[\w.$]+(?:<[^;{}()]*>)?(?:\[\])*\s+([A-Za-z_]\w*)\s*\("
+# Java modifier order is free (static public, public final static, ...)
+# and annotations may sit between modifiers and the return type, so the
+# modifier blob is captured and filtered for public+static in code.
+JAVA_METHOD_RE = re.compile(
+    r"\b((?:(?:public|static|final|synchronized|native|strictfp)\s+"
+    r"|@[\w.]+(?:\s*\([^)]*\))?\s+)+)"
+    r"(?:<[^>]+>\s+)?[\w.$]+(?:<[^;{}()]*>)?(?:\[\])*\s+([A-Za-z_]\w*)\s*\("
 )
+JAVA_BRIDGE_REF_RE = re.compile(r"\bEmberRoutesBridge\b")
 STUB_FUNCTION_RE = re.compile(r"\bfunction\s+EmberRoutesJava\s*\.\s*([A-Za-z_]\w*)")
-BYPASS_HOT_EVENT_RE = re.compile(
-    r":on\s*\(\s*Events\s*\.\s*(OnTick|OnTickEvenPaused|LoadGridsquare|ReuseGridsquare)\b"
-)
 
 CLIENT_ONLY_PREFIXES = (
     "EmberRoutes/Boot",
@@ -127,8 +134,109 @@ def scan_lua(src: str) -> tuple[str, list[str], list[str]]:
             out.append(src[i])
             i += 1
     clean = "".join(out)
-    reqs = [literals[int(m)] for m in REQUIRE_RE.findall(clean)]
-    return clean, reqs, literals
+    return clean, require_targets(clean, literals), literals
+
+
+def _chain_value(chain: str, literals: list[str]) -> str:
+    return "".join(literals[int(i)] for i in re.findall(r'"(\d+)"', chain))
+
+
+def _aliases(clean: str, global_name: str) -> set[str]:
+    """Same-file aliases: local b = <global> (not b = <global>.field)."""
+    pattern = rf"\b([A-Za-z_]\w*)\s*=(?!=)\s*{global_name}\b(?!\s*[.\[:(\"'])"
+    return set(re.findall(pattern, clean))
+
+
+def require_targets(clean: str, literals: list[str]) -> list[str]:
+    """Module names from require calls in every literal form:
+    require "m", require("m"), require(("m")), require("a" .. "b"),
+    and the same through a same-file alias (local r = require)."""
+    targets: list[str] = []
+    for callee in ["require", *_aliases(clean, "require")]:
+        name = re.escape(callee)
+        parenthesised = rf"\b{name}\s*(?:\(\s*)+({LITERAL_CHAIN})\s*(?:\)\s*)+"
+        bare = rf'\b{name}\s*("\d+")'
+        for chain in re.findall(parenthesised, clean):
+            targets.append(_chain_value(chain, literals))
+        for chain in re.findall(bare, clean):
+            targets.append(_chain_value(chain, literals))
+    return list(dict.fromkeys(targets))
+
+
+def member_refs(clean: str, literals: list[str], global_name: str) -> list[str]:
+    """Field names read off a global (or its same-file aliases) via
+    .name, :name and ["name"] / ["na" .. "me"] forms."""
+    refs: list[str] = []
+    for base in [global_name, *_aliases(clean, global_name)]:
+        name = re.escape(base)
+        refs += re.findall(rf"\b{name}\s*[.:]\s*([A-Za-z_]\w*)", clean)
+        for chain in re.findall(rf"\b{name}\s*\[\s*({LITERAL_CHAIN})\s*\]", clean):
+            refs.append(_chain_value(chain, literals))
+    return refs
+
+
+def calls_member(clean: str, literals: list[str], global_name: str, member: str) -> bool:
+    """True if <global>.member / :member / ["member"] (or via alias) is called."""
+    for base in [global_name, *_aliases(clean, global_name)]:
+        name = re.escape(base)
+        if re.search(rf"\b{name}\s*[.:]\s*{member}\s*\(", clean):
+            return True
+        for chain in re.findall(
+            rf"\b{name}\s*\[\s*({LITERAL_CHAIN})\s*\]\s*\(", clean
+        ):
+            if _chain_value(chain, literals) == member:
+                return True
+    return False
+
+
+def events_add_call(clean: str, literals: list[str]) -> bool:
+    """Events.<Name>.Add( in dot/bracket/alias forms."""
+    for base in ["Events", *_aliases(clean, "Events")]:
+        name = re.escape(base)
+        pattern = (
+            rf"\b{name}\s*(?:\.\s*[A-Za-z_]\w*|\[\s*{LITERAL_CHAIN}\s*\])"
+            rf"\s*(?:\.\s*Add\b|\[\s*({LITERAL_CHAIN})\s*\])\s*\("
+        )
+        for chain in re.findall(pattern, clean):
+            if not chain or _chain_value(chain, literals) == "Add":
+                return True
+    return False
+
+
+def bypass_hot_event(clean: str, literals: list[str]) -> bool:
+    """:on(Events.<hot>) in dot/bracket/alias forms."""
+    for base in ["Events", *_aliases(clean, "Events")]:
+        name = re.escape(base)
+        if re.search(
+            rf":on\s*\(\s*{name}\s*\.\s*(?:{'|'.join(HOT_EVENTS)})\b", clean
+        ):
+            return True
+        for chain in re.findall(
+            rf":on\s*\(\s*{name}\s*\[\s*({LITERAL_CHAIN})\s*\]", clean
+        ):
+            if _chain_value(chain, literals) in HOT_EVENTS:
+                return True
+    return False
+
+
+def disable_menu_write(clean: str, literals: list[str]) -> bool:
+    if DISABLE_MENU_WRITE_RE.search(clean):
+        return True
+    for chain in re.findall(rf"\[\s*({LITERAL_CHAIN})\s*\]\s*=(?!=)", clean):
+        if _chain_value(chain, literals) == "disableWorldMenu":
+            return True
+    return False
+
+
+def compat_leak(clean: str, literals: list[str]) -> bool:
+    """getActivatedMods as a whole identifier or bracket key; a longer
+    identifier merely containing the substring is not a call."""
+    if re.search(r"\bgetActivatedMods\b", clean):
+        return True
+    for chain in re.findall(rf"\[\s*({LITERAL_CHAIN})\s*\]", clean):
+        if _chain_value(chain, literals) == "getActivatedMods":
+            return True
+    return False
 
 
 def strip_java_comments_and_strings(src: str) -> str:
@@ -200,30 +308,29 @@ def detect_require_cycles(graph: dict[str, list[str]]) -> list[str]:
     return errors
 
 
+def java_public_static_methods(text: str) -> set[str]:
+    """Public static method names in comment/string-blanked Java source,
+    whatever the modifier order or annotations between them."""
+    names = set()
+    for modifiers, name in JAVA_METHOD_RE.findall(text):
+        words = set(re.findall(r"[A-Za-z]+", modifiers))
+        if "public" in words and "static" in words:
+            names.add(name)
+    return names
+
+
 def bridge_method_names() -> set[str]:
     if not BRIDGE_JAVA.is_file():
         return set()
     text = strip_java_comments_and_strings(BRIDGE_JAVA.read_text(encoding="utf-8"))
-    return set(JAVA_PUBLIC_STATIC_RE.findall(text))
+    return java_public_static_methods(text)
 
 
 def bridge_refs(clean: str, literals: list[str]) -> list[str]:
-    """Method names referenced via EmberRoutesJava in one Lua file.
-
-    Covers EmberRoutesJava.name, EmberRoutesJava["name"] and same-file
-    aliases (local bridge = EmberRoutesJava, then bridge.name /
-    bridge["name"]). Dynamic names and aliases passed in as parameters
-    or across files are not tracked.
-    """
-    refs = list(BRIDGE_DOT_RE.findall(clean))
-    refs += [literals[int(i)] for i in BRIDGE_INDEX_RE.findall(clean)]
-    for alias in set(BRIDGE_ALIAS_RE.findall(clean)):
-        refs += re.findall(rf"\b{re.escape(alias)}\s*\.\s*([A-Za-z_]\w*)", clean)
-        refs += [
-            literals[int(i)]
-            for i in re.findall(rf'\b{re.escape(alias)}\s*\[\s*"(\d+)"\s*\]', clean)
-        ]
-    return refs
+    """Method names referenced via EmberRoutesJava in one Lua file,
+    in dot, colon, bracket and concatenated-literal forms, directly or
+    through a same-file alias."""
+    return member_refs(clean, literals, "EmberRoutesJava")
 
 
 def check_bridge_stub(bridge_methods: set[str]) -> list[str]:
@@ -298,11 +405,11 @@ def check_lua_boundaries(bridge_methods: set[str]) -> list[str]:
                         f"[domain-dag] {rel} ({domain}) must not require higher-layer domain '{target_domain}' ({mod})"
                     )
 
-        if domain != "Compat" and "getActivatedMods" in clean:
+        if domain != "Compat" and compat_leak(clean, literals):
             errors.append(f"[compat-leak] {rel} must not call getActivatedMods outside Compat/")
 
         if rel != "shared/EmberRoutes/Kernel.lua":
-            if GLOBAL_RESET_RE.search(clean):
+            if calls_member(clean, literals, "EmberRoutesJava", "reset"):
                 errors.append(
                     f"[raw-global-reset] {rel} must not call EmberRoutesJava.reset(); use domain-scoped reset*()"
                 )
@@ -315,11 +422,11 @@ def check_lua_boundaries(bridge_methods: set[str]) -> list[str]:
                 )
 
         if rel not in ("shared/EmberRoutes/Kernel.lua", "client/EmberRoutes/Boot.lua"):
-            if EVENTS_ADD_RE.search(clean):
+            if events_add_call(clean, literals):
                 errors.append(f"[raw-events] {rel} must register Events via Kernel/scope instead of Events.*.Add")
-            if DISABLE_MENU_WRITE_RE.search(clean):
+            if disable_menu_write(clean, literals):
                 errors.append(f"[raw-flag] {rel} must use scope:acquireGlobalFlag instead of writing disableWorldMenu")
-            if BYPASS_HOT_EVENT_RE.search(clean):
+            if bypass_hot_event(clean, literals):
                 errors.append(
                     f"[bypass-pipeline] {rel} must use Kernel tick stages / Java Patch_IsoChunk instead of scope:on hot events"
                 )
@@ -340,7 +447,7 @@ def check_java_boundaries() -> list[str]:
             continue
         for jf in sorted(sub.rglob("*.java")):
             text = strip_java_comments_and_strings(jf.read_text(encoding="utf-8"))
-            if "emberroutes.EmberRoutesBridge" in text or "Patch_" in text:
+            if JAVA_BRIDGE_REF_RE.search(text) or "Patch_" in text:
                 errors.append(f"[java-layer] {jf.relative_to(ROOT)} must not depend on Bridge or Patch_*")
     return errors
 
