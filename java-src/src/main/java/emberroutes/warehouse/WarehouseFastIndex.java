@@ -956,6 +956,23 @@ public final class WarehouseFastIndex {
         }
     }
 
+    /**
+     * 巡检后按调制速率重新入队，保证同一节拍器在队列中恰好一份：
+     * {@code scanSquareInternal} 结尾的 {@code registerOrWakeTracker} 在节拍器被 poll 后
+     * （{@code awake=false}）已经把它重新入队过一次，这里若直接 {@code add} 会每巡检一次
+     * 多一份重复条目（PriorityQueue 允许重复元素、remove 只删一份），队列无界增长，
+     * 且卸载时 sleep 只删得掉一份，残留条目还会误删重载后新建节拍器的 TRACKERS 映射。
+     * 先清掉已有条目再调制速率入队，同时避免在队列内原地改 nextTick 破坏堆序。
+     */
+    static void requeueProbedTracker(SquareTickTracker tt, boolean changed, long nowTick) {
+        while (AWAKE_QUEUE.remove(tt)) {
+            // 清除 scan 阶段已入队的同一节拍器（正常恰好一份，循环兜底历史重复）
+        }
+        tt.modulate(changed, nowTick);
+        tt.awake = true;
+        AWAKE_QUEUE.add(tt);
+    }
+
     public static void invalidateSettlement(String settlementId) {
         if (settlementId != null) {
             SettlementState removed = SETTLEMENTS.remove(settlementId);
@@ -1536,7 +1553,9 @@ public final class WarehouseFastIndex {
             int y = ContainerDirtyQueue.unpackY(head.sqKey);
             int z = ContainerDirtyQueue.unpackZ(head.sqKey);
             if (owner == null || !owner.contains2D(x, y)) {
-                TRACKERS.remove(head.sqKey);
+                if (TRACKERS.get(head.sqKey) == head) {
+                    TRACKERS.remove(head.sqKey);
+                }
                 continue;
             }
 
@@ -1557,11 +1576,15 @@ public final class WarehouseFastIndex {
 
             Set<String> activeOnSq = owner.squareIndex.get(head.sqKey);
             if (activeOnSq != null && !activeOnSq.isEmpty() && TRACKERS.get(head.sqKey) == head) {
-                head.modulate(sqChanged, currentTick);
-                head.awake = true;
-                AWAKE_QUEUE.add(head);
+                requeueProbedTracker(head, sqChanged, currentTick);
             } else {
-                TRACKERS.remove(head.sqKey);
+                while (AWAKE_QUEUE.remove(head)) {
+                    // scan 阶段可能已把本节拍器重新入队，摘除时须一并清掉
+                }
+                head.awake = false;
+                if (TRACKERS.get(head.sqKey) == head) {
+                    TRACKERS.remove(head.sqKey);
+                }
             }
         }
         return anyChanged;
