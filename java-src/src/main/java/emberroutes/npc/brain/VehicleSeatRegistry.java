@@ -92,6 +92,26 @@ public final class VehicleSeatRegistry {
         }
     }
 
+    /**
+     * NPC 实际落座后把预约对齐到物理座位（进车落座、换座完成、换座中止留在原座均调用）。
+     * 预约记录的是分配意图，落座结果可能不同：直通座分配的门口随从让道换入深座后，
+     * 若只释放中转锁，预约仍锁着已空出的门口座，后来者永远选不到座；
+     * 深座分配但换座失败留在门口时同理会泄漏深座预约。落座确认以实际座位为准，
+     * 无预约者（如进节点前已在车内）也补记其物理座位，避免深座被重复分配。
+     */
+    public static synchronized void confirmSettledSeat(Object vehicle, String npcId, int seat) {
+        if (vehicle == null || npcId == null || npcId.isEmpty() || seat < 1) {
+            return;
+        }
+        Reservation r = BY_NPC.get(npcId);
+        if (r == null || r.vehicleRef.get() != vehicle) {
+            BY_NPC.put(npcId, new Reservation(npcId, vehicle, seat, seat));
+            return;
+        }
+        r.finalSeat = seat;
+        r.transitEntrySeat = seat;
+    }
+
     public static synchronized boolean isSeatReservedByOther(Object vehicle, int seat, String selfNpcId) {
         if (vehicle == null || seat < 0) {
             return false;

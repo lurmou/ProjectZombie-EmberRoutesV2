@@ -112,4 +112,112 @@ class VehicleSeatRegistryTest {
         VehicleSeatRegistry.reset();
         assertFalse(VehicleSeatRegistry.isSeatReservedByOther(van, 2, "npc_3"));
     }
+
+    @Test
+    void doorwayShiftSettleMovesReservationOffTheDoorwaySeat() {
+        Object van = new Object();
+        boolean[] installed = { true, true, true, true };
+        // npc_1 上车时深座 2/3 都有人，只能直通分配门口座 1（预约 final=transit=1）
+        boolean[] occupied = { true, false, true, true };
+        String[] seated = { null, null, "npc_a", "npc_b" };
+        boolean[] direct = { true, true, false, false };
+        boolean[][] canSwitch = new boolean[4][4];
+        canSwitch[1][2] = true;
+        canSwitch[1][3] = true;
+        float[] distSq = { 9.0F, 1.0F, 99.0F, 99.0F };
+
+        SeatAllocation a1 = VehicleSeatRegistry.chooseAndReserve(
+                van, "npc_1", 4, installed, occupied, seated, direct, canSwitch, distSq);
+        assertNotNull(a1);
+        assertEquals(1, a1.finalSeat());
+        occupied[1] = true;
+        seated[1] = "npc_1";
+        VehicleSeatRegistry.confirmSettledSeat(van, "npc_1", 1);
+
+        // 深座乘客下车后 npc_2 申请上车：门口 npc_1 收到让道指令换入深座 2
+        occupied[2] = false;
+        seated[2] = null;
+        occupied[3] = false;
+        seated[3] = null;
+        SeatAllocation shift = VehicleSeatRegistry.chooseAndReserve(
+                van, "npc_2", 4, installed, occupied, seated, direct, canSwitch, distSq);
+        assertNotNull(shift);
+        assertTrue(shift.shiftRequested());
+        assertEquals(2, VehicleSeatRegistry.consumeDoorwayShiftTarget(van, "npc_1"));
+
+        // npc_1 实际落座深座 2：预约必须跟随物理座位，门口座 1 不得继续被锁
+        occupied[1] = false;
+        seated[1] = null;
+        occupied[2] = true;
+        seated[2] = "npc_1";
+        VehicleSeatRegistry.confirmSettledSeat(van, "npc_1", 2);
+        assertFalse(VehicleSeatRegistry.isSeatReservedByOther(van, 1, "npc_2"),
+                "Doorway seat must be released after the occupant shifts deep");
+        assertTrue(VehicleSeatRegistry.isSeatReservedByOther(van, 2, "npc_2"));
+
+        SeatAllocation a2 = VehicleSeatRegistry.chooseAndReserve(
+                van, "npc_2", 4, installed, occupied, seated, direct, canSwitch, distSq);
+        assertNotNull(a2, "Follower must be able to board after the doorway shift settles");
+        assertEquals(3, a2.finalSeat());
+        assertEquals(1, a2.transitEntrySeat());
+    }
+
+    @Test
+    void failedDeepSwitchSettleDoesNotLeakDeepReservation() {
+        Object van = new Object();
+        boolean[] installed = { true, true, true, true };
+        boolean[] occupied = { true, false, false, false };
+        String[] seated = { null, null, null, null };
+        boolean[] direct = { true, true, false, false };
+        boolean[][] canSwitch = new boolean[4][4];
+        canSwitch[1][2] = true;
+        canSwitch[1][3] = true;
+        float[] distSq = { 9.0F, 1.0F, 99.0F, 99.0F };
+
+        // npc_1 深座优先分配 2（中转 1），但进车后换座失败、实际留在门口座 1
+        SeatAllocation a1 = VehicleSeatRegistry.chooseAndReserve(
+                van, "npc_1", 4, installed, occupied, seated, direct, canSwitch, distSq);
+        assertNotNull(a1);
+        assertEquals(2, a1.finalSeat());
+        occupied[1] = true;
+        seated[1] = "npc_1";
+        VehicleSeatRegistry.confirmSettledSeat(van, "npc_1", 1);
+        assertFalse(VehicleSeatRegistry.isSeatReservedByOther(van, 2, "npc_2"),
+                "Deep seat reservation must not leak when the switch never happened");
+        assertTrue(VehicleSeatRegistry.isSeatReservedByOther(van, 1, "npc_2"));
+
+        // 之后让道换入深座 2 落座，门口释放、npc_2 可借门进深座 3
+        SeatAllocation shift = VehicleSeatRegistry.chooseAndReserve(
+                van, "npc_2", 4, installed, occupied, seated, direct, canSwitch, distSq);
+        assertNotNull(shift);
+        assertTrue(shift.shiftRequested());
+        assertEquals(2, VehicleSeatRegistry.consumeDoorwayShiftTarget(van, "npc_1"));
+        occupied[1] = false;
+        seated[1] = null;
+        occupied[2] = true;
+        seated[2] = "npc_1";
+        VehicleSeatRegistry.confirmSettledSeat(van, "npc_1", 2);
+        SeatAllocation a2 = VehicleSeatRegistry.chooseAndReserve(
+                van, "npc_2", 4, installed, occupied, seated, direct, canSwitch, distSq);
+        assertNotNull(a2);
+        assertEquals(3, a2.finalSeat());
+        assertEquals(1, a2.transitEntrySeat());
+    }
+
+    @Test
+    void confirmSettledSeatRecordsPhysicalSeatAndIgnoresDriverSeat() {
+        Object van = new Object();
+        // 无预约的在车随从落座深座后补记物理座位，防深座被重复分配
+        VehicleSeatRegistry.confirmSettledSeat(van, "npc_1", 2);
+        assertTrue(VehicleSeatRegistry.isSeatReservedByOther(van, 2, "npc_2"));
+        assertFalse(VehicleSeatRegistry.isSeatReservedByOther(van, 1, "npc_2"));
+        assertEquals(2, VehicleSeatRegistry.getReservedFinalSeat(van, "npc_1"));
+
+        // 驾驶位/空参数不落记
+        VehicleSeatRegistry.confirmSettledSeat(van, "npc_2", 0);
+        VehicleSeatRegistry.confirmSettledSeat(null, "npc_3", 1);
+        VehicleSeatRegistry.confirmSettledSeat(van, "", 1);
+        assertEquals(-1, VehicleSeatRegistry.getReservedFinalSeat(van, "npc_2"));
+        assertEquals(-1, VehicleSeatRegistry.getReservedFinalSeat(van, "npc_3"));
+    }
 }
