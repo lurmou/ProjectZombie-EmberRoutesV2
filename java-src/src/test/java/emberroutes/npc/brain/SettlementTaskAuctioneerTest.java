@@ -174,6 +174,28 @@ class SettlementTaskAuctioneerTest {
         assertEquals(1, oversized.size());
         assertEquals(-1, oversized.get(0).targetBagIndex());
 
+        // 4b. 首件保底不越 50.0 主包硬上限：当前 40.0 + 首件 25.0 = 65.0 注定被原版 hasRoomFor 拒绝，
+        // 应跳过重件改选后面装得下的轻件，而不是下发不可行计划并终止扫描
+        List<PlannedLoadAssignment> skipOverHardCap = SmartItemPicker.planCarryAssignments(
+                new double[]{25.0, 1.0}, 2, 40.0, 12.0, List.of());
+        assertEquals(1, skipOverHardCap.size());
+        assertEquals(1, skipOverHardCap.get(0).candidateIndex());
+        assertEquals(-1, skipOverHardCap.get(0).targetBagIndex());
+
+        // 4c. 全部候选越硬上限时返回空计划（不加软锁、不下发注定失败的转移）
+        assertTrue(SmartItemPicker.planCarryAssignments(
+                new double[]{25.0, 30.0}, 2, 40.0, 12.0, List.of()).isEmpty());
+        assertTrue(SmartItemPicker.planCarryAssignments(
+                new double[]{0.1}, 1, 50.0, 40.0, List.of()).isEmpty());
+        assertTrue(SmartItemPicker.planCarryAssignments(
+                new double[]{Double.POSITIVE_INFINITY}, 1, 0.0, 12.0, List.of()).isEmpty());
+
+        // 4d. 背包物理装得下但折减后仍超不扣血上限时，首件保底优先入包而非主包（有效负重更低）
+        List<PlannedLoadAssignment> forcedIntoBag = SmartItemPicker.planCarryAssignments(
+                new double[]{25.0}, 1, 16.0, 12.0, List.of(new EquippedBagSpec(0, 30.0, 80, 0.0)));
+        assertEquals(1, forcedIntoBag.size());
+        assertEquals(0, forcedIntoBag.get(0).targetBagIndex());
+
         // 5. 10 件大单分 2 趟送完 + 离线纯数据 shouldFallbackToPickupOut
         SmartObjectRegistry.registerContainerSlot(
                 "s1", "10:10:0#crate:crate:0#0", 10, 10, 0, 1L, 0b11111111, null, 0, 50.0, 0.0, 1.0);
