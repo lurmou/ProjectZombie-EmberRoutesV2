@@ -229,7 +229,8 @@ public final class SmartItemPicker {
      * <ul>
      *   <li>若主物品栏在不扣血上限内能直接放下整单，全部归入主物品栏（{@code targetBagIndex = -1}），不塞背包；</li>
      *   <li>否则按背包减重率从高到低优先利用已装备背包（校验 {@code maxItemSize}、背包物理余量、主包瞬时 50 硬上限及折减后有效负重），
-     *       余量再补入主物品栏；单件超重时保底允许首件放主包避免死锁。</li>
+     *       余量再补入主物品栏；单件超重时保底允许首件单趟放行避免死锁，但不越 50.0 主包硬上限，
+     *       越硬上限的候选跳过继续扫描更轻候选，全部不可行返回空计划。</li>
      * </ul>
      */
     public static List<PlannedLoadAssignment> planCarryAssignments(
@@ -323,10 +324,26 @@ public final class SmartItemPicker {
                 out.add(new PlannedLoadAssignment(i, -1));
                 continue;
             }
-            if (out.isEmpty()) {
-                out.add(new PlannedLoadAssignment(i, -1));
+            if (out.isEmpty() && effUsed + w <= MAIN_INVENTORY_HARD_CAP + 1.0E-4) {
+                // 单件超重保底只放宽不扣血上限，50.0 主包硬上限是原版 hasRoomFor 的物理门槛不可越；
+                // 背包物理装得下时优先入包（折减后有效负重更低），与 CarryBudget 首件保底一致。
+                int forcedBag = -1;
+                for (int bi = 0, bn = bags.size(); bi < bn; bi++) {
+                    BagWorkState b = bags.get(bi);
+                    if (b.maxItemSize > 0.0 && w > b.maxItemSize + 1.0E-4) {
+                        continue;
+                    }
+                    if (b.freeCap + 1.0E-4 < w) {
+                        continue;
+                    }
+                    forcedBag = b.bagIndex;
+                    break;
+                }
+                out.add(new PlannedLoadAssignment(i, forcedBag));
                 break;
             }
+            // 首件越硬上限（或重量为 NaN/无穷）时跳过该候选继续扫描，
+            // 后面更轻的候选仍可能装得下；全部不可行则返回空计划，不下发注定被原版拒绝的转移。
         }
         return out;
     }
