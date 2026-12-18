@@ -48,6 +48,11 @@ public final class AttentionSelector {
 
     /**
      * 更新单个刺激槽的可见状态、记忆时间戳与习惯化离场计时。
+     *
+     * <p>{@code dtSim} 契约：自上一次推进（本方法或 {@link #advanceAbsence}）以来流逝的时间，
+     * 每段时间只能计入一次。采样型调用方若在非采样帧已逐帧 {@code advanceAbsence(step)}，
+     * 采样帧只能传本帧 {@code step}，不能传整个采样间隔，否则离场计时重复计数、
+     * 习惯化重武装提前。</p>
      */
     public static void updateStimulusMemory(
             StimulusSlot slot,
