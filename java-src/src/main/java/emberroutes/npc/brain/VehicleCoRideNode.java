@@ -356,7 +356,7 @@ public final class VehicleCoRideNode extends StateNode {
             beginSeatSwitch(npc, entrySeat, finalSeat, SubState.SWITCHING_SEAT);
         } else {
             finalSeat = entrySeat;
-            VehicleSeatRegistry.releaseTransitSeat(npc.getNpcId());
+            VehicleSeatRegistry.confirmSettledSeat(activeVehicle, npc.getNpcId(), entrySeat);
             setSubState(SubState.RIDING);
         }
     }
@@ -390,7 +390,7 @@ public final class VehicleCoRideNode extends StateNode {
                 npc.clearVariable("SwitchSeatAnimationFinished");
                 activeVehicle.playPassengerAnim(curSeat, "idle");
                 finalSeat = curSeat;
-                VehicleSeatRegistry.releaseTransitSeat(npc.getNpcId());
+                VehicleSeatRegistry.confirmSettledSeat(activeVehicle, npc.getNpcId(), curSeat);
                 setSubState(SubState.RIDING);
                 return;
             }
@@ -412,7 +412,11 @@ public final class VehicleCoRideNode extends StateNode {
             finalSeat = settledSeat;
             entrySeat = settledSeat;
         }
-        VehicleSeatRegistry.releaseTransitSeat(npc.getNpcId());
+        if (settledSeat >= 1) {
+            VehicleSeatRegistry.confirmSettledSeat(activeVehicle, npc.getNpcId(), settledSeat);
+        } else {
+            VehicleSeatRegistry.releaseTransitSeat(npc.getNpcId());
+        }
         setSubState(SubState.RIDING);
     }
 
