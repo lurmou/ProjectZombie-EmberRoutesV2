@@ -43,10 +43,13 @@ public final class StateScope {
         }
         closing = true;
         try {
-            for (int i = cleanups.size() - 1; i >= 0; i--) {
-                runSafely(cleanups.get(i));
+            // Pop before running: a cleanup may defer more work or transfer the
+            // remaining stack mid-close. Indexing a list that such re-entrant
+            // calls can clear/append to would lose late registrations, re-run
+            // the current cleanup after a transfer, or throw out of close().
+            while (!cleanups.isEmpty()) {
+                runSafely(cleanups.remove(cleanups.size() - 1));
             }
-            cleanups.clear();
         } finally {
             closed = true;
             closing = false;
