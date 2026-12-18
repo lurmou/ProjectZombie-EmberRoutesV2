@@ -264,4 +264,45 @@ class SmartZoningAndSlotTest {
         ContainerFilterRule matAll = SmartZoningPolicy.buildRuleFromPreset("materials", ContainerRole.STORAGE);
         assertTrue(SmartZoningPolicy.matchesItemNode(matAll, "Base.Battery", "materials.electronics"));
     }
+
+    @Test
+    void groupRulesResolveBySpecificityInBothDirections() {
+        // allow 父分类 + deny 子分类：子分类例外拒收，其余子分类照常收
+        ContainerFilterRule allowParentDenyChild = new ContainerFilterRule();
+        allowParentDenyChild.allowGroups.add("food");
+        allowParentDenyChild.denyGroups.add("food.perishable");
+        assertFalse(SmartZoningPolicy.matchesItemNode(allowParentDenyChild, "Base.Apple", "food.perishable"));
+        assertTrue(SmartZoningPolicy.matchesItemNode(allowParentDenyChild, "Base.StewPot", "food.meals"));
+
+        // deny 父分类 + allow 子分类：子分类例外接收，兄弟子分类仍拒收
+        ContainerFilterRule denyParentAllowChild = new ContainerFilterRule();
+        denyParentAllowChild.denyGroups.add("food");
+        denyParentAllowChild.allowGroups.add("food.meals");
+        assertTrue(SmartZoningPolicy.matchesItemNode(denyParentAllowChild, "Base.StewPot", "food.meals"));
+        assertFalse(SmartZoningPolicy.matchesItemNode(denyParentAllowChild, "Base.Apple", "food.perishable"));
+
+        // 同一节点同时 allow 与 deny：deny 胜
+        ContainerFilterRule tie = new ContainerFilterRule();
+        tie.allowGroups.add("food.meals");
+        tie.denyGroups.add("food.meals");
+        assertFalse(SmartZoningPolicy.matchesItemNode(tie, "Base.StewPot", "food.meals"));
+
+        // 具体物品规则仍压过分组：allowTypes 例外接收、denyTypes 例外拒收
+        ContainerFilterRule typeAllow = new ContainerFilterRule();
+        typeAllow.denyGroups.add("food");
+        typeAllow.allowTypes.add("base.stewpot");
+        assertTrue(SmartZoningPolicy.matchesItemNode(typeAllow, "Base.StewPot", "food.meals"));
+
+        ContainerFilterRule typeDeny = new ContainerFilterRule();
+        typeDeny.allowGroups.add("food");
+        typeDeny.denyTypes.add("base.stewpot");
+        assertFalse(SmartZoningPolicy.matchesItemNode(typeDeny, "Base.StewPot", "food.meals"));
+
+        // 无关 deny 不影响 allow；无任何 allow 命中不接收
+        ContainerFilterRule unrelatedDeny = new ContainerFilterRule();
+        unrelatedDeny.allowGroups.add("food");
+        unrelatedDeny.denyGroups.add("scrap.compost");
+        assertTrue(SmartZoningPolicy.matchesItemNode(unrelatedDeny, "Base.StewPot", "food.meals"));
+        assertFalse(SmartZoningPolicy.matchesItemNode(unrelatedDeny, "Base.Hammer", "tools"));
+    }
 }

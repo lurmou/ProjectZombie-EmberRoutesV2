@@ -465,17 +465,22 @@ public final class SmartZoningPolicy {
         if (!ft.isEmpty() && rule.allowTypes.contains(ft)) {
             return true;
         }
-        for (String dg : rule.denyGroups) {
-            if (groupMatches(dg, node)) {
-                return false;
+        // 分组规则按特异性裁决（最长前缀胜）：子分类是父分类的例外，两个方向都成立
+        // （allow food + deny food.perishable 拒生鲜；deny food + allow food.meals 只收餐食）。
+        // 同一节点同时 allow 与 deny 时 deny 胜，与上方 denyTypes 优先于 allowTypes 一致。
+        int allowLen = longestGroupMatch(rule.allowGroups, node);
+        int denyLen = longestGroupMatch(rule.denyGroups, node);
+        return allowLen > denyLen;
+    }
+
+    private static int longestGroupMatch(java.util.Set<String> patterns, String node) {
+        int best = 0;
+        for (String pattern : patterns) {
+            if (groupMatches(pattern, node) && pattern.length() > best) {
+                best = pattern.length();
             }
         }
-        for (String ag : rule.allowGroups) {
-            if (groupMatches(ag, node)) {
-                return true;
-            }
-        }
-        return false;
+        return best;
     }
 
     private static boolean groupMatches(String pattern, String node) {
