@@ -136,7 +136,6 @@ public final class NpcPerception {
             logRearmedIfChanged(npc, wasHabituated);
             return;
         }
-        double pollDt = pollAccumSec;
         pollAccumSec = 0.0;
 
         resolveReferenceForwardUnit(npc);
@@ -170,7 +169,10 @@ public final class NpcPerception {
                 playerSlot, visibleNow,
                 player.getX(), player.getY(), player.getZ(), playerLevel,
                 distSq, visibleNow ? angleRad : Float.NaN,
-                simTime, pollDt, REARM_ABSENCE_SEC);
+                // dtSim 只传本帧 step：非采样帧已逐帧 advanceAbsence(step)，
+                // 若再传整个轮询间隔 pollAccumSec，同一段时间会被重复计入离场计时，
+                // 习惯化重武装将提前（dt=0.04 时约 2.4s 而非规格 4.0s）。
+                simTime, step, REARM_ABSENCE_SEC);
         logRearmedIfChanged(npc, wasHabituated);
     }
 

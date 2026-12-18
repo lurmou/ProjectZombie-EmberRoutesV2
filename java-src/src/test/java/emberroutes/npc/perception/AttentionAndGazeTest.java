@@ -115,6 +115,41 @@ class AttentionAndGazeTest {
     }
 
     @Test
+    void absenceAdvancesOncePerTickAcrossPollFrames() {
+        // 模拟 NpcPerception NEAR 分支的调用协议：非采样帧 advanceAbsence(step)，
+        // 采样帧 updateStimulusMemory(..., step)——每帧时间只计入一次。
+        // 旧协议采样帧传整个轮询间隔（pollDt），dt=0.04 时约 2.4s 就重武装（规格 4.0s）。
+        StimulusSlot slot = new StimulusSlot(StimulusKind.PLAYER);
+        slot.habituated = true;
+        double pollAccumSec = 0.0;
+        for (int tick = 1; tick <= 99; tick++) {
+            double step = 0.04;
+            pollAccumSec += step;
+            if (pollAccumSec < NpcPerception.SENSOR_POLL_INTERVAL_SEC) {
+                AttentionSelector.advanceAbsence(slot, step, NpcPerception.REARM_ABSENCE_SEC);
+            } else {
+                pollAccumSec = 0.0;
+                AttentionSelector.updateStimulusMemory(
+                        slot, false, 0.0F, 0.0F, 0.0F, 0, Float.POSITIVE_INFINITY, Float.NaN,
+                        tick * step, step, NpcPerception.REARM_ABSENCE_SEC);
+            }
+            assertTrue(slot.habituated, "tick " + tick + " (" + (tick * step) + "s) 不应提前重武装");
+        }
+        // 第 100 帧累计满 4.0s -> 重武装
+        AttentionSelector.advanceAbsence(slot, 0.04, NpcPerception.REARM_ABSENCE_SEC);
+        assertFalse(slot.habituated);
+
+        // 健康对照：采样帧可见时离场计时清零、保持习惯化
+        slot.habituated = true;
+        AttentionSelector.advanceAbsence(slot, 2.0, NpcPerception.REARM_ABSENCE_SEC);
+        AttentionSelector.updateStimulusMemory(
+                slot, true, 12.0F, 12.0F, 0.0F, 0, 8.0F, -0.3F, 10.0, 0.04,
+                NpcPerception.REARM_ABSENCE_SEC);
+        assertTrue(slot.habituated);
+        assertEquals(0.0, slot.continuousAbsenceSec, 1.0E-6);
+    }
+
+    @Test
     void gazeSuppressorTokenAutoReleasesAndForceResetClearsState() {
         EmberGazeController gaze = new EmberGazeController();
         Object eatToken = new Object();
