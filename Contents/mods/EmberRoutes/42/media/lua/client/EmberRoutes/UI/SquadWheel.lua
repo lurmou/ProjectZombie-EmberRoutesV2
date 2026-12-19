@@ -252,7 +252,8 @@ end
 
 local function onKeyStartPressed(key)
     local bindKey = SquadKeys.getWheelKeyCode()
-    if key ~= bindKey then
+    -- bindKey == 0 表示玩家已解绑：禁用轮盘（key == 0 的媒体键事件也不能误开）。
+    if bindKey == 0 or key ~= bindKey then
         return
     end
     if wheelState.open then

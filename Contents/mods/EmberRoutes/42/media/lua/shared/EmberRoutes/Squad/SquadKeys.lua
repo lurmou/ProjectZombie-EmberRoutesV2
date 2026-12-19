@@ -40,13 +40,35 @@ end
 
 ensureKeyBindingsRegistered()
 
+local function hasWheelKeyBinding()
+    local kb = _G and _G.keyBinding or nil
+    if type(kb) ~= "table" then
+        return false
+    end
+    for i = 1, #kb do
+        local entry = kb[i]
+        if entry and entry.value == SquadKeys.WHEEL_KEY_NAME then
+            return true
+        end
+    end
+    return false
+end
+
+--- 返回轮盘绑定键码；玩家在选项中解绑时返回 0（KEY_NONE），调用方须据此禁用轮盘，
+--- 不能回退默认句号键，否则解绑不生效。仅当绑定条目缺失（注册失败）或 getKey
+--- 不可用/报错/返回非数字时，才回退默认键。
 function SquadKeys.getWheelKeyCode()
     if type(getCore) == "function" then
         local ok, core = pcall(getCore)
         if ok and core and type(core.getKey) == "function" then
             local kOk, code = pcall(core.getKey, core, SquadKeys.WHEEL_KEY_NAME)
-            if kOk and type(code) == "number" and code > 0 then
-                return code
+            if kOk and type(code) == "number" then
+                if code > 0 then
+                    return code
+                end
+                if hasWheelKeyBinding() then
+                    return 0
+                end
             end
         end
     end
