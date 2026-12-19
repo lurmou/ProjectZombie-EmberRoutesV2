@@ -126,6 +126,16 @@ public final class BatchTourBuilder {
 
     private BatchTourBuilder() {}
 
+    /** 出库租约预留件数是否覆盖本源箱全部已选物品（部分预留视为失败）。 */
+    static boolean reservationCovers(int reservedItems, int pickedCount) {
+        return pickedCount > 0 && reservedItems >= pickedCount;
+    }
+
+    /** 入库租约预留负重是否覆盖该目标箱全部计划物品重量。 */
+    static boolean reservationCoversWeight(double reservedWeight, double plannedWeight) {
+        return plannedWeight > 0.0 && reservedWeight + 1.0E-4 >= plannedWeight;
+    }
+
     /** 拍卖阶段转移耗时估算（按原版 {@code ISInventoryTransferAction} 平均单件 50 刻 / 30 刻·s⁻¹ 线性累加）。 */
     public static double computeDampedTransferDuration(int itemCount) {
         int n = Math.max(1, itemCount);
@@ -458,8 +468,10 @@ public final class BatchTourBuilder {
                         simTime,
                         DEFAULT_HAUL_LEASE_TTL_SEC,
                         scopeRegistrar);
-                if (outLease == null) {
-                    continue;
+                // 租约失败/部分预留时整趟放弃：该源箱物品已登记进目标箱计划与总重，
+                // 只跳过源箱会留下取不到的幻影卸货项；调用方有 2 秒冷却后重试。
+                if (outLease == null || !reservationCovers(outLease.getReservedItems(), pickedForSrc.size())) {
+                    return null;
                 }
                 int[] stand = SmartObjectRegistry.pickBestStandTile(srcSlot, npcX, npcY, simTime);
                 provisionalPickups.add(new TourStop(
@@ -496,8 +508,9 @@ public final class BatchTourBuilder {
                     simTime,
                     DEFAULT_HAUL_LEASE_TTL_SEC,
                     scopeRegistrar);
-            if (inLease == null) {
-                continue;
+            // 入库租约失败时整趟放弃：只跳过目标箱会让已取物品无处卸货、被 NPC 私吞携带。
+            if (inLease == null || !reservationCoversWeight(inLease.getReservedWeight(), w)) {
+                return null;
             }
             int[] stand = SmartObjectRegistry.pickBestStandTile(
                     dest, lastPickup.standX + 0.5F, lastPickup.standY + 0.5F, simTime);
