@@ -30,15 +30,118 @@ public final class RoomConnectivityIndex {
 
     private static final Map<String, Map<Integer, Map<Long, Set<Long>>>> ADJACENCY_BY_SETTLEMENT = new HashMap<>();
 
+    /** 一条跨房间边的规范化标识（lo &lt; hi）。 */
+    private record EdgeKey(int z, long lo, long hi) {}
+
+    /**
+     * 每条边的来源引用计数：手动 {@link #recordDoorEdge} 记一次且永不撤销；扫描来源按相邻格对
+     * （规范化 sourceKey）登记，同一边可由多个格对支撑。计数归零才从邻接表摘除，
+     * 避免门被拆/封墙后旧边残留、也避免多格对共撑一边时误删。
+     */
+    private static final Map<String, Map<EdgeKey, Integer>> EDGE_REFCOUNT_BY_SETTLEMENT = new HashMap<>();
+
+    /** 扫描来源登记：settlementId -&gt; (相邻格对 sourceKey -&gt; 该格对当前支撑的边)。 */
+    private static final Map<String, Map<Long, EdgeKey>> SCAN_SOURCES_BY_SETTLEMENT = new HashMap<>();
+
     private RoomConnectivityIndex() {}
 
     public static synchronized void reset() {
         ADJACENCY_BY_SETTLEMENT.clear();
+        EDGE_REFCOUNT_BY_SETTLEMENT.clear();
+        SCAN_SOURCES_BY_SETTLEMENT.clear();
     }
 
     public static synchronized void invalidateSettlement(String settlementId) {
         if (settlementId != null) {
             ADJACENCY_BY_SETTLEMENT.remove(settlementId);
+            EDGE_REFCOUNT_BY_SETTLEMENT.remove(settlementId);
+            SCAN_SOURCES_BY_SETTLEMENT.remove(settlementId);
+        }
+    }
+
+    private static EdgeKey edgeKey(int z, long roomA, long roomB) {
+        return roomA < roomB ? new EdgeKey(z, roomA, roomB) : new EdgeKey(z, roomB, roomA);
+    }
+
+    /** 引用计数 +1；首次出现时写入邻接表。调用方须持有类锁。 */
+    private static void retainEdge(String settlementId, EdgeKey edge) {
+        Map<EdgeKey, Integer> counts =
+                EDGE_REFCOUNT_BY_SETTLEMENT.computeIfAbsent(settlementId, k -> new HashMap<>());
+        int next = counts.getOrDefault(edge, 0) + 1;
+        counts.put(edge, next);
+        if (next == 1) {
+            Map<Integer, Map<Long, Set<Long>>> byFloor =
+                    ADJACENCY_BY_SETTLEMENT.computeIfAbsent(settlementId, k -> new HashMap<>());
+            Map<Long, Set<Long>> adj = byFloor.computeIfAbsent(Integer.valueOf(edge.z()), k -> new HashMap<>());
+            adj.computeIfAbsent(Long.valueOf(edge.lo()), k -> new HashSet<>(4)).add(Long.valueOf(edge.hi()));
+            adj.computeIfAbsent(Long.valueOf(edge.hi()), k -> new HashSet<>(4)).add(Long.valueOf(edge.lo()));
+        }
+    }
+
+    /** 引用计数 -1；归零时从邻接表摘除。调用方须持有类锁。 */
+    private static void releaseEdge(String settlementId, EdgeKey edge) {
+        Map<EdgeKey, Integer> counts = EDGE_REFCOUNT_BY_SETTLEMENT.get(settlementId);
+        if (counts == null) {
+            return;
+        }
+        int next = counts.getOrDefault(edge, 0) - 1;
+        if (next > 0) {
+            counts.put(edge, next);
+            return;
+        }
+        counts.remove(edge);
+        Map<Integer, Map<Long, Set<Long>>> byFloor = ADJACENCY_BY_SETTLEMENT.get(settlementId);
+        if (byFloor == null) {
+            return;
+        }
+        Map<Long, Set<Long>> adj = byFloor.get(Integer.valueOf(edge.z()));
+        if (adj == null) {
+            return;
+        }
+        Set<Long> loNeighbors = adj.get(Long.valueOf(edge.lo()));
+        if (loNeighbors != null) {
+            loNeighbors.remove(Long.valueOf(edge.hi()));
+        }
+        Set<Long> hiNeighbors = adj.get(Long.valueOf(edge.hi()));
+        if (hiNeighbors != null) {
+            hiNeighbors.remove(Long.valueOf(edge.lo()));
+        }
+    }
+
+    /**
+     * 相邻格对的规范化来源键：以西/北侧格为基、轴向为低位，
+     * 使同一格对从两侧扫描得到同一键，任一侧重扫都能撤销旧边。
+     */
+    static long scanSourceKey(int x, int y, int z, int dx, int dy) {
+        int baseX = dx < 0 ? x - 1 : x;
+        int baseY = dy < 0 ? y - 1 : y;
+        long axis = dx != 0 ? 0L : 1L;
+        return (ContainerDirtyQueue.packCoord(baseX, baseY, z) << 1) | axis;
+    }
+
+    /**
+     * 登记/撤销某个扫描格对当前支撑的边。present=false 表示该格对已确认无门洞
+     * （封墙/拆门/两侧同房间）；邻居未加载等未知形态不调用本方法，保留旧边不误撤。
+     */
+    static synchronized void updateScannedEdge(
+            String settlementId, long sourceKey, int z, long roomA, long roomB, boolean present) {
+        if (settlementId == null) {
+            return;
+        }
+        Map<Long, EdgeKey> sources =
+                SCAN_SOURCES_BY_SETTLEMENT.computeIfAbsent(settlementId, k -> new HashMap<>());
+        EdgeKey next = present ? edgeKey(z, roomA, roomB) : null;
+        EdgeKey prev = sources.get(Long.valueOf(sourceKey));
+        if (next != null && next.equals(prev)) {
+            return;
+        }
+        if (prev != null) {
+            sources.remove(Long.valueOf(sourceKey));
+            releaseEdge(settlementId, prev);
+        }
+        if (next != null) {
+            sources.put(Long.valueOf(sourceKey), next);
+            retainEdge(settlementId, next);
         }
     }
 
@@ -46,15 +149,14 @@ public final class RoomConnectivityIndex {
         if (settlementId == null || roomA == UNKNOWN_ROOM_ID || roomB == UNKNOWN_ROOM_ID || roomA == roomB) {
             return;
         }
-        Map<Integer, Map<Long, Set<Long>>> byFloor =
-                ADJACENCY_BY_SETTLEMENT.computeIfAbsent(settlementId, k -> new HashMap<>());
-        Map<Long, Set<Long>> adj = byFloor.computeIfAbsent(Integer.valueOf(z), k -> new HashMap<>());
-        adj.computeIfAbsent(Long.valueOf(roomA), k -> new HashSet<>(4)).add(Long.valueOf(roomB));
-        adj.computeIfAbsent(Long.valueOf(roomB), k -> new HashSet<>(4)).add(Long.valueOf(roomA));
+        retainEdge(settlementId, edgeKey(z, roomA, roomB));
     }
 
-    /** 扫描单格四向邻接门/门框/连通开口，自动登记跨房间无向直通边。 */
-    public static void scanSquareDoors(String settlementId, IsoGridSquare sq) {
+    /**
+     * 扫描单格四向邻接门/门框/连通开口，自动登记跨房间无向直通边；
+     * 重扫时已封墙/拆门/两侧同房间的格对会撤销其旧边（邻居未加载则保留，不误撤）。
+     */
+    public static synchronized void scanSquareDoors(String settlementId, IsoGridSquare sq) {
         if (settlementId == null || sq == null) {
             return;
         }
@@ -72,15 +174,18 @@ public final class RoomConnectivityIndex {
                 continue;
             }
             long roomB = nb.getRoomID();
+            if (roomA == UNKNOWN_ROOM_ID || roomB == UNKNOWN_ROOM_ID) {
+                continue;
+            }
+            long sourceKey = scanSourceKey(x, y, z, CARDINAL_DX[i], CARDINAL_DY[i]);
             if (roomA == roomB) {
+                updateScannedEdge(settlementId, sourceKey, z, roomA, roomB, false);
                 continue;
             }
             boolean hasPortal = sq.getDoorTo(nb) != null
                     || sq.isDoorTo(nb)
                     || (!sq.isWallTo(nb) && !sq.isWindowTo(nb) && !sq.isWindowBlockedTo(nb) && !sq.isStairBlockedTo(nb));
-            if (hasPortal) {
-                recordDoorEdge(settlementId, z, roomA, roomB);
-            }
+            updateScannedEdge(settlementId, sourceKey, z, roomA, roomB, hasPortal);
         }
     }
 
