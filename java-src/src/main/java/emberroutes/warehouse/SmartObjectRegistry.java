@@ -83,6 +83,7 @@ public final class SmartObjectRegistry {
                 invalidateActiveLease(slot);
                 slot.active = false;
                 slot.advertisedHaulOutListIdx = -1;
+                slot.advertisedHaulOutSinceSimTime = -1.0;
             }
             ss.advertisedHaulOutSlots.clear();
             ss.containersById.clear();
@@ -108,6 +109,7 @@ public final class SmartObjectRegistry {
             invalidateActiveLease(slot);
             slot.active = false;
             slot.advertisedHaulOutListIdx = -1;
+            slot.advertisedHaulOutSinceSimTime = -1.0;
         }
         ss.advertisedHaulOutSlots.clear();
         ss.containersById.clear();
@@ -776,6 +778,7 @@ public final class SmartObjectRegistry {
         if (shouldAdvertise) {
             if (slot.advertisedHaulOutListIdx < 0) {
                 slot.advertisedHaulOutListIdx = ss.advertisedHaulOutSlots.size();
+                slot.advertisedHaulOutSinceSimTime = Math.max(0.0, simTime);
                 ss.advertisedHaulOutSlots.add(slot);
                 ss.auctionDirty = true;
             }
@@ -799,6 +802,7 @@ public final class SmartObjectRegistry {
             ss.advertisedHaulOutSlots.remove(lastIdx);
         }
         slot.advertisedHaulOutListIdx = -1;
+        slot.advertisedHaulOutSinceSimTime = -1.0;
     }
 
     /**
