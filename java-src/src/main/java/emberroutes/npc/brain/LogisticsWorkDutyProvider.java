@@ -449,6 +449,9 @@ public final class LogisticsWorkDutyProvider implements WorkDutyProvider {
                 continue;
             }
             double execEst = BatchTourBuilder.computeDampedTransferDuration(slot.getUnreservedOutItemCount()) * 2.0;
+            // 老化等待起点取槽位首次广播时刻：切片每轮拍卖重建，若用 simTime 老化恒为 0、远处槽位可被近处新任务无限饿死。
+            double advertisedSince = slot.getAdvertisedHaulOutSinceSimTime();
+            double haulCreatedSimTime = advertisedSince >= 0.0 ? advertisedSince : simTime;
             tasks.add(new TaskSlice(
                     "haul:" + slot.slotId,
                     TaskKind.HAUL_BATCH,
@@ -458,7 +461,7 @@ public final class LogisticsWorkDutyProvider implements WorkDutyProvider {
                     slot.originY,
                     slot.originZ,
                     slot.getRoomId(),
-                    simTime,
+                    haulCreatedSimTime,
                     execEst,
                     null));
         }

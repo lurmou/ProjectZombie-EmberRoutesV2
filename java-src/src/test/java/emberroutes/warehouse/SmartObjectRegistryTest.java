@@ -106,4 +106,46 @@ class SmartObjectRegistryTest {
         assertNotNull(SmartObjectRegistry.getSlot("s1", "5:5:0#SEAT"));
         assertNull(SmartObjectRegistry.getSlot("s1", "15:5:0#SEAT"));
     }
+
+    @Test
+    void advertisedHaulOutSinceStampsFirstAdvertisementAndClearsOnRemoval() {
+        SmartZoningPolicy.ContainerFilterRule bufferRule = new SmartZoningPolicy.ContainerFilterRule();
+        bufferRule.role = ContainerRole.BUFFER_IN;
+
+        // 首次广播（t=10，有货）打下等待起点
+        SmartSlot slot = SmartObjectRegistry.registerContainerSlot(
+                "s1", "box_far", 40, 10, 0, 1L, 0, bufferRule, 5, 100.0, 10.0, 10.0);
+        assertNotNull(slot);
+        assertEquals(10.0, slot.getAdvertisedHaulOutSinceSimTime(), 1.0E-9);
+
+        // 持续广播期间重复注册/刷新（t=50，货变多）不得重置起点，否则拍卖老化永远从 0 起算
+        SmartObjectRegistry.registerContainerSlot(
+                "s1", "box_far", 40, 10, 0, 1L, 0, bufferRule, 8, 100.0, 16.0, 50.0);
+        assertEquals(10.0, slot.getAdvertisedHaulOutSinceSimTime(), 1.0E-9);
+
+        // 货清空撤下广播（t=60）：起点清除
+        SmartObjectRegistry.registerContainerSlot(
+                "s1", "box_far", 40, 10, 0, 1L, 0, bufferRule, 0, 100.0, 0.0, 60.0);
+        assertEquals(-1.0, slot.getAdvertisedHaulOutSinceSimTime(), 1.0E-9);
+        assertEquals(-1, slot.getAdvertisedHaulOutListIdx());
+
+        // 再次有货重新广播（t=70）：以新一轮等待重新起算，不继承上一轮
+        SmartObjectRegistry.registerContainerSlot(
+                "s1", "box_far", 40, 10, 0, 1L, 0, bufferRule, 3, 100.0, 6.0, 70.0);
+        assertEquals(70.0, slot.getAdvertisedHaulOutSinceSimTime(), 1.0E-9);
+
+        // t=0 广播是合法起点（0.0），与未广播哨兵 -1 区分
+        SmartSlot atZero = SmartObjectRegistry.registerContainerSlot(
+                "s1", "box_zero", 41, 10, 0, 1L, 0, bufferRule, 2, 100.0, 4.0, 0.0);
+        assertNotNull(atZero);
+        assertEquals(0.0, atZero.getAdvertisedHaulOutSinceSimTime(), 1.0E-9);
+
+        // 健康对照：非 BUFFER_IN / 无货不广播，起点保持 -1
+        SmartZoningPolicy.ContainerFilterRule storageRule = new SmartZoningPolicy.ContainerFilterRule();
+        storageRule.role = ContainerRole.STORAGE;
+        SmartSlot storage = SmartObjectRegistry.registerContainerSlot(
+                "s1", "box_storage", 42, 10, 0, 1L, 0, storageRule, 5, 100.0, 10.0, 80.0);
+        assertNotNull(storage);
+        assertEquals(-1.0, storage.getAdvertisedHaulOutSinceSimTime(), 1.0E-9);
+    }
 }
