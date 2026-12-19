@@ -178,6 +178,8 @@ public final class SmartSlot {
     double withdrawnUntilSimTime;
     double fullCooldownUntilSimTime;
     int advertisedHaulOutListIdx = -1;
+    /** 首次进入搬运广播表的 simTime（-1 = 未广播）；拍卖老化以此为等待起点，不得随每轮切片重建而重置。 */
+    double advertisedHaulOutSinceSimTime = -1.0;
     SmartZoningPolicy.ContainerFilterRule filterRule = new SmartZoningPolicy.ContainerFilterRule();
     final List<ContainerLease> containerLeases = new ArrayList<>(2);
 
@@ -328,6 +330,11 @@ public final class SmartSlot {
 
     public int getAdvertisedHaulOutListIdx() {
         return advertisedHaulOutListIdx;
+    }
+
+    /** 首次进入搬运广播表的 simTime；未广播时为 -1。 */
+    public double getAdvertisedHaulOutSinceSimTime() {
+        return advertisedHaulOutSinceSimTime;
     }
 
     public SmartZoningPolicy.ContainerFilterRule getFilterRule() {
