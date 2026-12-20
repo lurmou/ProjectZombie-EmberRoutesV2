@@ -148,4 +148,49 @@ class SmartObjectRegistryTest {
         assertNotNull(storage);
         assertEquals(-1.0, storage.getAdvertisedHaulOutSinceSimTime(), 1.0E-9);
     }
+
+    @Test
+    void resizedFurnitureAtSameOriginPurgesStaleTileRefs() {
+        // 2x2 bed at origin (7, 10), fully loaded and active
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 7, 10, 0, 0, 0, 2, 2);
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 7, 11, 0, 0, 1, 2, 2);
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 8, 10, 0, 1, 0, 2, 2);
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 8, 11, 0, 1, 1, 2, 2);
+        assertEquals(1, SmartObjectRegistry.getActiveCount("s1", SlotKind.BED));
+
+        // Replaced by a 1x2 bed at the same origin: slotId is unchanged, both tiles load
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 7, 10, 0, 0, 0, 1, 2);
+        SmartSlot shrunk = SmartObjectRegistry.registerTile("s1", SlotKind.BED, 7, 11, 0, 0, 1, 1, 2);
+        assertNotNull(shrunk);
+        assertTrue(shrunk.isActive());
+        assertEquals(0b11L, shrunk.getLoadedMask());
+
+        SmartSlotLease lease = SmartObjectRegistry.acquireNearest(
+                "s1", SlotKind.BED, "npc_1", 6.5F, 10.5F, 0, 10.0, 30.0, null);
+        assertNotNull(lease);
+
+        // Rescanning/unregistering the old bed's now-empty tiles must not clear the
+        // new bed's mask bits (old bit 1 at (8, 10) collides with new bit 1 at (7, 11))
+        SmartObjectRegistry.unregisterSquare("s1", 8, 10, 0);
+        SmartObjectRegistry.unregisterSquare("s1", 8, 11, 0);
+        assertTrue(shrunk.isActive(), "stale 2x2 tile refs must not deactivate the 1x2 bed");
+        assertEquals(0b11L, shrunk.getLoadedMask());
+        assertEquals(1, SmartObjectRegistry.getActiveCount("s1", SlotKind.BED));
+        assertTrue(lease.isValid());
+
+        // Grow back to 2x2 at the same origin: all four tiles load and activate
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 7, 10, 0, 0, 0, 2, 2);
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 7, 11, 0, 0, 1, 2, 2);
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 8, 10, 0, 1, 0, 2, 2);
+        SmartSlot grown = SmartObjectRegistry.registerTile("s1", SlotKind.BED, 8, 11, 0, 1, 1, 2, 2);
+        assertNotNull(grown);
+        assertTrue(grown.isActive());
+        assertEquals(0b1111L, grown.getLoadedMask());
+
+        // Unregistering one real tile deactivates, but only that tile's bit is cleared:
+        // tile (8, 10) is still loaded, so bit 1 must survive
+        SmartObjectRegistry.unregisterSquare("s1", 7, 11, 0);
+        assertFalse(grown.isActive());
+        assertEquals(0b1011L, grown.getLoadedMask());
+    }
 }
