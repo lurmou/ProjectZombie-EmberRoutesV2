@@ -307,17 +307,67 @@ public final class NpcWeaponSelector {
         }
         ItemContainer mainInv = npc.getInventory();
         InventoryItem inMain = findBestNonEmptyMagazineInMain(npc, magFullType);
-        if (inMain != null) {
-            return new BaseAction.ItemLocation(mainInv, inMain);
-        }
+        BaseAction.ItemLocation mainLoc =
+                inMain != null ? new BaseAction.ItemLocation(mainInv, inMain) : null;
+
+        BaseAction.ItemLocation vanillaLoc = null;
         if (gun != null && magFullType.equals(gun.getMagazineType())) {
             InventoryItem vanillaBest = gun.getBestMagazine(npc);
             if (vanillaBest != null && vanillaBest.getCurrentAmmoCount() >= 1) {
                 ItemContainer c = vanillaBest.getContainer() != null ? vanillaBest.getContainer() : mainInv;
-                return new BaseAction.ItemLocation(c, vanillaBest);
+                vanillaLoc = new BaseAction.ItemLocation(c, vanillaBest);
             }
         }
-        return findBestMagazineLocationIn(mainInv, magFullType, 1);
+
+        // 主栏有弹匣不等于主栏的是最好的：主栏 1 发、背囊 30 发时必须选背囊的，
+        // 否则 resolveNeededReload 的换弹阈值与 INSERT_MAG 都会被主栏残弹误导。
+        // 三个候选按弹量比较，同弹量按 主栏 > 原版 > 背囊 的顺序优先（免掏包）。
+        BaseAction.ItemLocation bagLoc = findBestMagazineLocationInBags(mainInv, magFullType, 1);
+        BaseAction.ItemLocation[] candidates = {mainLoc, vanillaLoc, bagLoc};
+        int[] rounds = new int[candidates.length];
+        for (int i = 0; i < candidates.length; i++) {
+            rounds[i] = candidates[i] != null ? candidates[i].item().getCurrentAmmoCount() : 0;
+        }
+        int pick = pickBestMagazineCandidate(rounds);
+        return pick >= 0 ? candidates[pick] : null;
+    }
+
+    /**
+     * 在按优先顺序排列的候选弹量中选弹量最大者（同弹量取靠前者，弹量 &lt; 1 不入选）。
+     *
+     * @return 选中下标；无可用候选时 -1
+     */
+    static int pickBestMagazineCandidate(int[] roundsInPreferenceOrder) {
+        if (roundsInPreferenceOrder == null) return -1;
+        int best = -1;
+        for (int i = 0; i < roundsInPreferenceOrder.length; i++) {
+            if (roundsInPreferenceOrder[i] >= 1
+                    && (best < 0 || roundsInPreferenceOrder[i] > roundsInPreferenceOrder[best])) {
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    /** 只在随身背囊（不含主栏本身）中递归查找弹量最大的兼容弹匣。 */
+    private static BaseAction.ItemLocation findBestMagazineLocationInBags(
+            ItemContainer mainInv, String magType, int minRounds) {
+        List<InventoryItem> items = mainInv != null ? mainInv.getItems() : null;
+        if (items == null) return null;
+        BaseAction.ItemLocation best = null;
+        for (int i = 0, n = items.size(); i < n; i++) {
+            InventoryItem it = items.get(i);
+            if (it instanceof InventoryContainer bag && bag.getInventory() != null) {
+                BaseAction.ItemLocation nested =
+                        findBestMagazineLocationIn(bag.getInventory(), magType, minRounds);
+                if (nested != null
+                        && (best == null
+                                || nested.item().getCurrentAmmoCount() > best.item().getCurrentAmmoCount())) {
+                    best = nested;
+                }
+            }
+        }
+        return best;
     }
 
     public static InventoryItem findReloadableEmptyMagazine(IsoNPC npc) {
