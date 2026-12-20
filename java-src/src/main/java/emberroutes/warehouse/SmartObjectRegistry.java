@@ -589,6 +589,10 @@ public final class SmartObjectRegistry {
             if (slot != null) {
                 removeSlotFromActiveList(ss, slot);
                 invalidateActiveLease(slot);
+                // 同 origin 换了不同尺寸的家具时 slotId 不变：旧子格 TileRef 的 bitMask
+                // 按旧网格编号，与新网格的位号会碰撞。必须先清掉旧引用，否则旧格重扫/
+                // 卸载会误清新家具的 loadedMask 位、把齐备的新家具打下线。
+                purgeTileRefs(ss, settlementId, slotId);
             }
             slot = new SmartSlot(slotId, settlementId, kind, originX, originY, z, safeW, safeH);
             ss.byId.put(slotId, slot);
@@ -1051,6 +1055,26 @@ public final class SmartObjectRegistry {
                 if (sqRefs.isEmpty()) {
                     ss.refsBySquare.remove(sqKey);
                 }
+            }
+        }
+    }
+
+    /** 清除某 slotId 的全部子格引用（refsBySquare 与 REFS_BY_CHUNK 双索引同步）。 */
+    private static void purgeTileRefs(SettlementSlots ss, String settlementId, String slotId) {
+        for (Iterator<Map.Entry<Long, List<TileRef>>> it = ss.refsBySquare.entrySet().iterator();
+                it.hasNext(); ) {
+            List<TileRef> refs = it.next().getValue();
+            refs.removeIf(r -> slotId.equals(r.slotId()));
+            if (refs.isEmpty()) {
+                it.remove();
+            }
+        }
+        for (Iterator<Map.Entry<Long, List<TileRef>>> it = REFS_BY_CHUNK.entrySet().iterator();
+                it.hasNext(); ) {
+            List<TileRef> refs = it.next().getValue();
+            refs.removeIf(r -> settlementId.equals(r.settlementId()) && slotId.equals(r.slotId()));
+            if (refs.isEmpty()) {
+                it.remove();
             }
         }
     }
