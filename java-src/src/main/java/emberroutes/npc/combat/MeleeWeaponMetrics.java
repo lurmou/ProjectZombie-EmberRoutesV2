@@ -75,12 +75,15 @@ public record MeleeWeaponMetrics(
      * 避免原 0.16m 窄环导致前后踏步抽搐。
      */
     public float idealRingMin(boolean targetLunging) {
-        if (unarmed) {
-            return 0.62F;
-        }
         float hi = idealRingMax(targetLunging);
+        if (unarmed) {
+            return Math.min(0.62F, hi);
+        }
         float safeLow = Math.max(minRange + 0.16F, hi - 0.36F);
-        return Math.min(safeLow, hi - 0.30F);
+        // Narrow weapon windows cannot keep both the 0.30m deadband and
+        // minRange; staying at or beyond minRange wins, otherwise the NPC
+        // settles where vanilla hit validation rejects the swing.
+        return Math.min(hi, Math.max(minRange, Math.min(safeLow, hi - 0.30F)));
     }
 
     public float idealRingMin() {
@@ -93,7 +96,10 @@ public record MeleeWeaponMetrics(
         if (unarmed) {
             return Math.min(1.02F, eff - 0.04F);
         }
-        return Math.max(minRange + 0.38F, eff - 0.02F);
+        // The ring must stay inside effective reach: for short weapons
+        // (maxRange - minRange < 0.40) minRange + 0.38 overshoots maxRange,
+        // and the locomotion deadband then parks the NPC beyond swing range.
+        return Math.min(eff, Math.max(minRange, eff - 0.02F));
     }
 
     public float idealRingMax() {

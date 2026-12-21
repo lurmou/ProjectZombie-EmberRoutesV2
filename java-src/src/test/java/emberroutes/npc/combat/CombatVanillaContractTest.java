@@ -36,6 +36,39 @@ class CombatVanillaContractTest {
     }
 
     @Test
+    void idealRingStaysInsideEffectiveReachForShortWeapons() {
+        // Healthy long weapon: ring unchanged, wide deadband kept.
+        MeleeWeaponMetrics spear = new MeleeWeaponMetrics(0.60F, 2.80F, 2.52F, false, true, false);
+        assertEquals(2.42F, spear.idealRingMin(), 0.001F);
+        assertEquals(2.78F, spear.idealRingMax(), 0.001F);
+
+        // Short weapon (max - min < 0.40): ring top must not exceed reach,
+        // ring bottom must not drop below minRange.
+        MeleeWeaponMetrics shortBlade = new MeleeWeaponMetrics(0.61F, 0.90F, 0.81F, true, false, false);
+        assertEquals(0.61F, shortBlade.idealRingMin(), 0.001F);
+        assertEquals(0.88F, shortBlade.idealRingMax(), 0.001F);
+        assertTrue(shortBlade.idealRingMax() <= shortBlade.effectiveMaxRange(false));
+        // Lunging bonus widens reach and the ring follows it.
+        assertEquals(1.08F, shortBlade.idealRingMax(true), 0.001F);
+        assertTrue(shortBlade.idealRingMin(true) >= 0.61F);
+        assertTrue(shortBlade.idealRingMin(true) <= shortBlade.idealRingMax(true));
+
+        // Degenerate min > max: ring collapses onto effective reach, never beyond.
+        MeleeWeaponMetrics degenerate = new MeleeWeaponMetrics(0.80F, 0.70F, 0.63F, false, false, false);
+        assertEquals(0.70F, degenerate.idealRingMin(), 0.001F);
+        assertEquals(0.70F, degenerate.idealRingMax(), 0.001F);
+
+        // Unarmed with a small bare-hands range: ring must not invert.
+        MeleeWeaponMetrics smallBare = MeleeWeaponMetrics.unarmed(0.50F, false);
+        assertTrue(smallBare.idealRingMin() <= smallBare.idealRingMax());
+        assertEquals(0.46F, smallBare.idealRingMax(), 0.001F);
+        // Vanilla bare hands unchanged.
+        MeleeWeaponMetrics bare = MeleeWeaponMetrics.unarmed(true);
+        assertEquals(0.62F, bare.idealRingMin(), 0.001F);
+        assertEquals(1.02F, bare.idealRingMax(), 0.001F);
+    }
+
+    @Test
     void virtualAimProneOffsetAndVanillaPitchFormulaMatchBallisticsController() {
         NpcVirtualAim aim = new NpcVirtualAim();
         // 目标倒地且位于高一层楼 (dz = (1.0 + 0.22) - (0.0 + 0.495) = 0.725F)，水平距 4.0F
