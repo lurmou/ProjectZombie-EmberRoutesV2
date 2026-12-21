@@ -138,4 +138,55 @@ class EmberSquadDirectorTest {
         assertSame(z2, chosen, "Second NPC should split onto unclaimed z2 instead of crowding z1");
         assertEquals(0, pick.ringSlot);
     }
+
+    @Test
+    void standingOutsideHoldRadiusDoesNotSuppressProneInsideHold() {
+        long now = 40_000L;
+        int standing = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_STANDING;
+        int prone = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_PRONE_OR_CRAWL;
+        CombatLocomotionSolver.SafeSideGuard guard = new CombatLocomotionSolver.SafeSideGuard();
+        guard.standingOverrideProne = true;
+
+        // 站立威胁在 hold 半径 (5) 外、倒地威胁在半径内：主循环选不了站立者，
+        // 预扫描也不能据此跳过倒地者，否则两者都被过滤、NPC 无目标。
+        EmberSquadDirector dir = new EmberSquadDirector();
+        EmberSquadDirector.ThreatEntry proneZ =
+                dir.upsertManualThreat(301, 2.0F, 0.0F, 0.0F, 0.0F, 0.0F, prone, now);
+        dir.upsertManualThreat(302, 8.0F, 0.0F, 0.0F, 0.0F, 0.0F, standing, now);
+        MeleeTargetSelector.SelectedEngagement pick = new MeleeTargetSelector.SelectedEngagement();
+        EmberSquadDirector.ThreatEntry chosen = MeleeTargetSelector.select(
+                dir, "npc_1", 0.0F, 0.0F, 0, 0.9F, 0.55F, 14.5F, -1, now,
+                null, null, null, 0, 0,
+                true, 0.0F, 0.0F, 5.0F,
+                guard, null, null, false, pick);
+        assertSame(proneZ, chosen);
+
+        // 健康对照：站立威胁在 hold 半径内（含恰在边界）时仍优先于倒地威胁。
+        for (float standingX : new float[] {4.0F, 5.0F}) {
+            EmberSquadDirector dir2 = new EmberSquadDirector();
+            dir2.upsertManualThreat(301, 2.0F, 0.0F, 0.0F, 0.0F, 0.0F, prone, now);
+            EmberSquadDirector.ThreatEntry standingZ =
+                    dir2.upsertManualThreat(302, standingX, 0.0F, 0.0F, 0.0F, 0.0F, standing, now);
+            MeleeTargetSelector.SelectedEngagement pick2 = new MeleeTargetSelector.SelectedEngagement();
+            EmberSquadDirector.ThreatEntry chosen2 = MeleeTargetSelector.select(
+                    dir2, "npc_1", 0.0F, 0.0F, 0, 0.9F, 0.55F, 14.5F, -1, now,
+                    null, null, null, 0, 0,
+                    true, 0.0F, 0.0F, 5.0F,
+                    guard, null, null, false, pick2);
+            assertSame(standingZ, chosen2);
+        }
+
+        // hold 未激活时口径不变：远处站立威胁仍优先于近处倒地威胁。
+        EmberSquadDirector dir3 = new EmberSquadDirector();
+        dir3.upsertManualThreat(301, 2.0F, 0.0F, 0.0F, 0.0F, 0.0F, prone, now);
+        EmberSquadDirector.ThreatEntry standingZ3 =
+                dir3.upsertManualThreat(302, 8.0F, 0.0F, 0.0F, 0.0F, 0.0F, standing, now);
+        MeleeTargetSelector.SelectedEngagement pick3 = new MeleeTargetSelector.SelectedEngagement();
+        EmberSquadDirector.ThreatEntry chosen3 = MeleeTargetSelector.select(
+                dir3, "npc_1", 0.0F, 0.0F, 0, 0.9F, 0.55F, 14.5F, -1, now,
+                null, null, null, 0, 0,
+                false, 0.0F, 0.0F, 5.0F,
+                guard, null, null, false, pick3);
+        assertSame(standingZ3, chosen3);
+    }
 }

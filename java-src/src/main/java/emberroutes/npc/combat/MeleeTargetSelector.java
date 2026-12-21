@@ -122,6 +122,12 @@ public final class MeleeTargetSelector {
                 EmberSquadDirector.ThreatEntry t = director.getThreatAt(i);
                 if (!t.active || !t.perceivedBySquad || Math.abs(t.z - npcZ) > 0.6F) continue;
                 if (director.isUnreachable(npcId, t.zombieId, false, nowMs)) continue;
+                // 与主循环同一 hold 口径：hold 半径外的站立威胁主循环选不了，
+                // 不能据此跳过 hold 内的倒地威胁，否则两者都被过滤、NPC 无目标。
+                if (holdAnchorActive && holdMaxRadius > 0.5F
+                        && Math.hypot(t.x - holdAnchorX, t.y - holdAnchorY) > holdMaxRadius) {
+                    continue;
+                }
                 if (CombatTargetState.isStanding(t.stateMask)
                         && Math.hypot(t.x - npcX, t.y - npcY) <= maxSearchRadius) {
                     hasStandingAvailable = true;
