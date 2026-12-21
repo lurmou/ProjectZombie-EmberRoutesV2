@@ -150,7 +150,7 @@ public final class SettlementDangerField {
             return;
         }
 
-        findSafeAnchor(npc, ctx);
+        findSafeAnchor(npc, ctx, bestDistSq);
     }
 
     private static synchronized void refreshSamples(double nowSim) {
@@ -179,7 +179,15 @@ public final class SettlementDangerField {
         }
     }
 
-    private static void findSafeAnchor(IsoNPC npc, BrainContext ctx) {
+    /**
+     * 避险锚点与最近威胁的距离下限：威胁在 6 格外时锚点不得进入威胁 6 格内，
+     * 威胁已在 6 格内时锚点必须比当前位置更远离威胁。室内优先不能把 NPC 送向丧尸。
+     */
+    static boolean isAnchorThreatDistanceAcceptable(float distThreatSq, float currentThreatDistSq) {
+        return distThreatSq > Math.min(36.0F, currentThreatDistSq);
+    }
+
+    private static void findSafeAnchor(IsoNPC npc, BrainContext ctx, float currentThreatDistSq) {
         IsoCell cell = IsoWorld.instance != null ? IsoWorld.instance.currentCell : null;
         if (cell == null) {
             ctx.hasSafeAnchor = false;
@@ -216,6 +224,9 @@ public final class SettlementDangerField {
                     continue;
                 }
                 float distThreatSq = (px - ctx.threatX) * (px - ctx.threatX) + (py - ctx.threatY) * (py - ctx.threatY);
+                if (!isAnchorThreatDistanceAcceptable(distThreatSq, currentThreatDistSq)) {
+                    continue;
+                }
                 float distSelf = (float) Math.hypot(px - npc.getX(), py - npc.getY());
                 IWorldRegion reg = IsoRegions.getIsoWorldRegion(cx, cy, z);
                 boolean enclosed = (reg instanceof IsoWorldRegion wr) && wr.isEnclosed();
