@@ -214,7 +214,10 @@ public final class NpcVirtualAim {
         this.worldZ = leadZ;
 
         float dz = leadZ - (selfZ + CHEST_HEIGHT_OFFSET);
-        this.pitchDegrees = (float) Math.toDegrees(Math.atan2(dz, Math.max(0.35F, effDist)) * VERTICAL_PROJ_SCALE);
+        // 投影比例缩放的是垂直长度而非角度本身：atan2(dz*scale, dist) 恒在 (-90, 90) 内，
+        // 直接把 atan2 结果乘 scale 会在近距离跨层时越过垂直方向（110°/155°）。
+        this.pitchDegrees =
+                (float) Math.toDegrees(Math.atan2(dz * VERTICAL_PROJ_SCALE, Math.max(0.35F, effDist)));
     }
 
     public static float clamp(float val, float min, float max) {
