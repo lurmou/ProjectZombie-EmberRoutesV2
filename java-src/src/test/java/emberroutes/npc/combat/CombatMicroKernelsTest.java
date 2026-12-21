@@ -109,6 +109,24 @@ class CombatMicroKernelsTest {
         assertTrue(AiAimingReadiness.isAimReady(6.0F, 0.0F, 4.0F, 2.0F, 12.0F, false));
         assertFalse(AiAimingReadiness.isAimReady(6.0F, 0.0F, 4.0F, 10.0F, 12.0F, false));
 
+        // 俯仰角恒在 (-90, 90) 内：近距离跨一层/两层不得越过垂直方向，
+        // 同层为 0，远距离与旧口径近似一致（健康对照）。
+        NpcVirtualAim upClose = new NpcVirtualAim();
+        upClose.aimAtTarget(0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 1.0F, 0.0F, 0.0F, 12.0F, 0.05F);
+        assertEquals(67.79F, upClose.getPitchDegrees(), 0.05F);
+        NpcVirtualAim downClose = new NpcVirtualAim();
+        downClose.aimAtTarget(0.0F, 0.0F, 0.0F, 1.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 12.0F, 0.05F);
+        assertEquals(-67.79F, downClose.getPitchDegrees(), 0.05F);
+        NpcVirtualAim upTwo = new NpcVirtualAim();
+        upTwo.aimAtTarget(0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 2.0F, 0.0F, 0.0F, 12.0F, 0.05F);
+        assertEquals(78.46F, upTwo.getPitchDegrees(), 0.05F);
+        NpcVirtualAim level = new NpcVirtualAim();
+        level.aimAtTarget(0.0F, 0.0F, 0.0F, 0.0F, 3.0F, 0.0F, 0.0F, 0.0F, 0.0F, 12.0F, 0.05F);
+        assertEquals(0.0F, level.getPitchDegrees(), 0.001F);
+        NpcVirtualAim far = new NpcVirtualAim();
+        far.aimAtTarget(0.0F, 0.0F, 0.0F, 0.0F, 10.0F, 0.0F, 1.0F, 0.0F, 0.0F, 12.0F, 0.05F);
+        assertEquals(13.76F, far.getPitchDegrees(), 0.05F);
+
         // CQB 4 相位 210°/s 切角推进
         CqbController cqb = new CqbController();
         cqb.setSectorYaws(new float[]{0.0F, 1.0F, 2.0F, -1.5F}, 4);

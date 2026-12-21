@@ -76,7 +76,7 @@ class CombatVanillaContractTest {
         assertEquals(1.0F + NpcVirtualAim.PRONE_HEIGHT_OFFSET, aim.getDesiredWorldZ(), 0.001F);
 
         float dz = (1.0F + NpcVirtualAim.PRONE_HEIGHT_OFFSET) - NpcVirtualAim.CHEST_HEIGHT_OFFSET;
-        float expectedDeg = (float) Math.toDegrees(Math.atan2(dz, 4.0F) * NpcVirtualAim.VERTICAL_PROJ_SCALE);
+        float expectedDeg = (float) Math.toDegrees(Math.atan2(dz * NpcVirtualAim.VERTICAL_PROJ_SCALE, 4.0F));
         assertEquals(expectedDeg, aim.getPitchDegrees(), 0.05F);
     }
 
