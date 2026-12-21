@@ -55,29 +55,32 @@ public final class EmberTargetProjector {
         }
 
         for (float r : SEARCH_RADII) {
-            ProjectedPoint bestInRing = null;
-            float bestScore = Float.MAX_VALUE;
+            // 同环候选到目标的距离恒等（均为 r），不能再用距离平方分胜负——
+            // 那只会让 float 舍入噪声决定结果，偏离朝向 actor 的 baseAngle。
+            // 采样顺序本身即偏好顺序（baseAngle 起、左右交替外扩），
+            // 取同环第一个可站立候选，与 projectStartIfTrapped 口径一致。
             for (int i = 0; i < ANGLE_SAMPLES; i++) {
-                double offset = ((i + 1) / 2) * (TWO_PI / ANGLE_SAMPLES) * ((i % 2 == 0) ? 1.0 : -1.0);
-                double ang = baseAngle + offset;
+                double ang = baseAngle + ringSampleOffset(i);
                 float cx = rawX + (float) Math.cos(ang) * r;
                 float cy = rawY + (float) Math.sin(ang) * r;
                 IsoGridSquare candSq = getSquare((int) Math.floor(cx), (int) Math.floor(cy), z);
                 if (candSq == null || !candSq.TreatAsSolidFloor()) continue;
                 if (candSq != sq && isWallBetween(sq, candSq)) continue;
                 if (canStandClean(actor, cx, cy, z)) {
-                    float dSq = (cx - rawX) * (cx - rawX) + (cy - rawY) * (cy - rawY);
-                    if (dSq < bestScore) {
-                        bestScore = dSq;
-                        bestInRing = new ProjectedPoint(cx, cy, z, true);
-                    }
+                    return new ProjectedPoint(cx, cy, z, true);
                 }
-            }
-            if (bestInRing != null) {
-                return bestInRing;
             }
         }
         return null;
+    }
+
+    /**
+     * 环形采样的角度偏好顺序：0、-1、+1、-2、+2、…、-8（单位为 2π/16 步）。
+     * 偏离 baseAngle 的幅度单调不减，左右交替；16 个偏移互不相同，覆盖整环。
+     */
+    public static double ringSampleOffset(int sampleIndex) {
+        return ((sampleIndex + 1) / 2) * (TWO_PI / ANGLE_SAMPLES)
+                * ((sampleIndex % 2 == 0) ? 1.0 : -1.0);
     }
 
     /**
