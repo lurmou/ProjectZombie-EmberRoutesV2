@@ -472,6 +472,58 @@ class EmberFollowMathTest {
         assertFalse(trail.isLeaderMoving(1860L));
     }
 
+    @Test
+    void leaderTrailHeadingDoesNotFlipWhilePacingInSmallArea() {
+        // 领队在 0.4 格范围内东西往返（搜刮/原地挪步）：两档回溯弦长都不足时
+        // 旧逻辑改用环形缓冲最旧点（可达 96 点前）的位移定航向，朝向反复翻转；
+        // 修复后保留上一稳定航向。等价转写：旧逻辑 2000 帧内翻转 128 次，
+        // 修复后航向恒为初始向东。
+        EmberLeaderTrail trail = new EmberLeaderTrail();
+        trail.seedHeadingIfUnset(1.0F, 0.0F);
+        float x = 0.0F;
+        int direction = 1;
+        float[] heading = new float[2];
+        for (int frame = 0; frame < 2000; frame++) {
+            trail.record(x, 0.0F, 0, frame * 16L);
+            assertTrue(trail.getStableHeading(heading));
+            assertEquals(1.0F, heading[0], 1.0E-5F, "frame " + frame);
+            assertEquals(0.0F, heading[1], 1.0E-5F, "frame " + frame);
+            x += 0.05F * direction;
+            if (x >= 0.4F) {
+                x = 0.4F;
+                direction = -1;
+            }
+            if (x <= 0.0F) {
+                x = 0.0F;
+                direction = 1;
+            }
+        }
+        assertEquals(EmberLeaderTrail.CAPACITY, trail.getCount());
+
+        // 健康对照：直线行进后转弯，航向随可靠弦长正常更新到向北
+        EmberLeaderTrail turning = new EmberLeaderTrail();
+        for (int i = 0; i < 40; i++) {
+            turning.record(i * 0.25F, 0.0F, 0, i * 100L);
+        }
+        assertTrue(turning.getStableHeading(heading));
+        assertEquals(1.0F, heading[0], 1.0E-5F);
+        assertEquals(0.0F, heading[1], 1.0E-5F);
+        for (int i = 1; i < 20; i++) {
+            turning.record(39 * 0.25F, i * 0.25F, 0, 4000L + i * 100L);
+        }
+        assertTrue(turning.getStableHeading(heading));
+        assertEquals(0.0F, heading[0], 1.0E-5F);
+        assertEquals(1.0F, heading[1], 1.0E-5F);
+
+        // 健康对照：轨迹尚短于回溯距离时，最旧点位移兜底仍给出向东航向
+        EmberLeaderTrail shortTrail = new EmberLeaderTrail();
+        shortTrail.record(0.0F, 0.0F, 0, 0L);
+        shortTrail.record(0.3F, 0.0F, 0, 100L);
+        assertTrue(shortTrail.getStableHeading(heading));
+        assertEquals(1.0F, heading[0], 1.0E-5F);
+        assertEquals(0.0F, heading[1], 1.0E-5F);
+    }
+
     private static double orient(double ax, double ay, double bx, double by, double cx, double cy) {
         return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     }

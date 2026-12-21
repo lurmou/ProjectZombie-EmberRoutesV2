@@ -174,7 +174,8 @@ public final class EmberLeaderTrail {
     }
 
     private void updateStableHeading(float curX, float curY) {
-        if (sample(STABLE_HEADING_LOOKBACK, headingSampleScratch)) {
+        boolean sampledLookback = sample(STABLE_HEADING_LOOKBACK, headingSampleScratch);
+        if (sampledLookback) {
             float cx = curX - headingSampleScratch[0];
             float cy = curY - headingSampleScratch[1];
             float lenSq = cx * cx + cy * cy;
@@ -198,7 +199,11 @@ public final class EmberLeaderTrail {
                 return;
             }
         }
-        if (count >= 2) {
+        // 最旧点位移只适用于轨迹尚短于回溯距离的初期：轨迹已足够长却两档弦长都
+        // 不足，说明领队在小范围内往返/折返，此时最旧点可远在 96 点（约 24 格路程）
+        // 之前，其位移方向与当前朝向无关，拿它定航向会让队形朝向反复翻转；
+        // 保留上一稳定航向（滞回），等出现可靠弦长再更新。
+        if (!sampledLookback && count >= 2) {
             int oldestIdx = indexBack(count - 1);
             float cx = curX - xs[oldestIdx];
             float cy = curY - ys[oldestIdx];
