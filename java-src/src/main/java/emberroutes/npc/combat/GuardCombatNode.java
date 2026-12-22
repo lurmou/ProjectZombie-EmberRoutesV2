@@ -44,6 +44,12 @@ public final class GuardCombatNode extends StateNode {
         if (ctx.settlementId == null || ctx.settlementId.isEmpty()) {
             return false;
         }
+        // 据点已被删除/领地为空时 distanceToSettlement2D 返回 Double.MAX_VALUE，
+        // 不能把「无据点」误读成「越过牵引绳」：否则守卫永久卡在折返叶，
+        // 既不发移动也不交战。无锚点即不进入守卫战斗，交回平民分支。
+        if (WarehouseFastIndex.getSettlementAnchorTile(ctx.settlementId) == null) {
+            return false;
+        }
         double distHome = WarehouseFastIndex.distanceToSettlement2D(
                 ctx.settlementId, ctx.npc.getX(), ctx.npc.getY());
         if (distHome > GUARD_HARD_LEASH) {
@@ -71,15 +77,41 @@ public final class GuardCombatNode extends StateNode {
         session.reset();
         IsoNPC npc = ctx.npc;
         if (npc == null || npc.isDead()) return;
-        int[] anchor = WarehouseFastIndex.getSettlementAnchorTile(ctx.settlementId);
+        float[] anchor = anchorCenter(WarehouseFastIndex.getSettlementAnchorTile(ctx.settlementId));
         if (anchor != null) {
-            ctx.guardAnchorX = anchor[0] + 0.5F;
-            ctx.guardAnchorY = anchor[1] + 0.5F;
-            ctx.guardAnchorZ = anchor[2];
+            ctx.guardAnchorX = anchor[0];
+            ctx.guardAnchorY = anchor[1];
+            ctx.guardAnchorZ = (int) anchor[2];
         }
         ctx.requestStandUp(true);
         scope.defer(npc.getGaze().suppress("COMBAT"));
         scope.defer(() -> B42CombatRuntime.cleanupNpcCombat(ctx.npc, session));
+    }
+
+    /**
+     * 据点锚点契约只有 {@code {x, y}}（领地是 2D 矩形，无楼层），
+     * 中心点楼层取 0，与 {@code SettlementBrainBuilder} 折返移动的 z=0 一致。
+     * 旧代码读 {@code anchor[2]}，守卫每次进入战斗/折返必抛
+     * {@code ArrayIndexOutOfBoundsException}。
+     *
+     * @return {@code {centerX, centerY, z}}，锚点为 null 时返回 null
+     */
+    static float[] anchorCenter(int[] anchor) {
+        if (anchor == null) {
+            return null;
+        }
+        return new float[]{anchor[0] + 0.5F, anchor[1] + 0.5F, 0.0F};
+    }
+
+    /**
+     * 折返资格：据点必须存在。未知据点的距离是 {@code Double.MAX_VALUE}，
+     * 只看距离会把「据点没了」当成「离据点无限远」而永久折返。
+     */
+    static boolean shouldReturnToPost(boolean settlementKnown, double distHome, boolean alreadyReturning) {
+        if (!settlementKnown) {
+            return false;
+        }
+        return distHome > (alreadyReturning ? 3.0 : GUARD_HARD_LEASH);
     }
 
     /** 越过 18m 追击牵引绳后立即解除交战折返据点驻地。 */
@@ -91,15 +123,21 @@ public final class GuardCombatNode extends StateNode {
         @Override
         public boolean canEnter(BrainContext ctx) {
             if (ctx.npc == null || ctx.settlementId == null) return false;
-            return WarehouseFastIndex.distanceToSettlement2D(
-                    ctx.settlementId, ctx.npc.getX(), ctx.npc.getY()) > GUARD_HARD_LEASH;
+            return shouldReturnToPost(
+                    WarehouseFastIndex.getSettlementAnchorTile(ctx.settlementId) != null,
+                    WarehouseFastIndex.distanceToSettlement2D(
+                            ctx.settlementId, ctx.npc.getX(), ctx.npc.getY()),
+                    false);
         }
 
         @Override
         public boolean canContinue(BrainContext ctx) {
             if (ctx.npc == null || ctx.settlementId == null) return false;
-            return WarehouseFastIndex.distanceToSettlement2D(
-                    ctx.settlementId, ctx.npc.getX(), ctx.npc.getY()) > 3.0;
+            return shouldReturnToPost(
+                    WarehouseFastIndex.getSettlementAnchorTile(ctx.settlementId) != null,
+                    WarehouseFastIndex.distanceToSettlement2D(
+                            ctx.settlementId, ctx.npc.getX(), ctx.npc.getY()),
+                    true);
         }
 
         @Override
@@ -124,12 +162,12 @@ public final class GuardCombatNode extends StateNode {
             npc.clearVirtualAim();
             npc.setIsAiming(false);
             npc.getLocomotion().clearCombatMove(npc);
-            int[] anchor = WarehouseFastIndex.getSettlementAnchorTile(ctx.settlementId);
+            float[] anchor = anchorCenter(WarehouseFastIndex.getSettlementAnchorTile(ctx.settlementId));
             if (anchor != null) {
-                ctx.guardAnchorX = anchor[0] + 0.5F;
-                ctx.guardAnchorY = anchor[1] + 0.5F;
-                ctx.guardAnchorZ = anchor[2];
-                ctx.requestMoveTo(anchor[0] + 0.5, anchor[1] + 0.5, anchor[2], true);
+                ctx.guardAnchorX = anchor[0];
+                ctx.guardAnchorY = anchor[1];
+                ctx.guardAnchorZ = (int) anchor[2];
+                ctx.requestMoveTo(anchor[0], anchor[1], anchor[2], true);
             }
         }
     }
