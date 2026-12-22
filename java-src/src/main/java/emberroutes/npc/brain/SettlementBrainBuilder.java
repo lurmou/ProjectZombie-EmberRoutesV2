@@ -101,19 +101,28 @@ public final class SettlementBrainBuilder {
             ctx.endurance = npc.getStats().get(CharacterStat.ENDURANCE);
         }
         ctx.bleeding = BandageSelfAction.hasBleedingUnbandagedPart(npc);
-        ctx.urgentNeed = NeedsPolicy.evaluateUrgentNeed(
-                ctx.hunger, ctx.thirst, ctx.fatigue, ctx.bleeding, ctx.working, ctx.urgentNeed);
-
-        // 若目标生存动作欠缺消耗品（无食物/无水/无绷带），清回 NONE 防止闭锁后续分支
-        if (ctx.urgentNeed == UrgentNeed.BANDAGE && BandageSelfAction.findBestBandage(npc) == null) {
-            ctx.urgentNeed = NeedsPolicy.evaluateUrgentNeed(
-                    ctx.hunger, ctx.thirst, ctx.fatigue, false, ctx.working, UrgentNeed.NONE);
+        // 欠缺消耗品的需求不参与仲裁：逐项确认可用性后重仲裁，落到次优可执行需求，
+        // 而不是选中后清成 NONE 遮蔽后续需求（如无食物时口渴也不喝水）。
+        // 只查当前选中需求的消耗品，未选中项不做背包扫描。
+        boolean bandageAvailable = true;
+        boolean foodAvailable = true;
+        boolean waterAvailable = true;
+        UrgentNeed need;
+        while (true) {
+            need = NeedsPolicy.evaluateUrgentNeed(
+                    ctx.hunger, ctx.thirst, ctx.fatigue, ctx.bleeding, ctx.working, ctx.urgentNeed,
+                    bandageAvailable, foodAvailable, waterAvailable);
+            if (need == UrgentNeed.BANDAGE && BandageSelfAction.findBestBandage(npc) == null) {
+                bandageAvailable = false;
+            } else if (need == UrgentNeed.EAT && EatFoodAction.findBestEdibleFood(npc) == null) {
+                foodAvailable = false;
+            } else if (need == UrgentNeed.DRINK && DrinkWaterAction.findCleanWaterContainer(npc) == null) {
+                waterAvailable = false;
+            } else {
+                break;
+            }
         }
-        if (ctx.urgentNeed == UrgentNeed.EAT && EatFoodAction.findBestEdibleFood(npc) == null) {
-            ctx.urgentNeed = UrgentNeed.NONE;
-        } else if (ctx.urgentNeed == UrgentNeed.DRINK && DrinkWaterAction.findCleanWaterContainer(npc) == null) {
-            ctx.urgentNeed = UrgentNeed.NONE;
-        }
+        ctx.urgentNeed = need;
 
         if (ctx.frameTick % 15L == 0L || ctx.hasBorrowedTool) {
             ctx.hasBorrowedTool = (ReturnToolAction.findBorrowedTool(npc) != null);

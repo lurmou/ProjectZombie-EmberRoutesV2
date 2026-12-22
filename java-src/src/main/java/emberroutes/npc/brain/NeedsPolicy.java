@@ -39,13 +39,32 @@ public final class NeedsPolicy {
             boolean bleeding,
             boolean isWorking,
             UrgentNeed currentNeed) {
-        if (bleeding) {
+        return evaluateUrgentNeed(
+                hunger, thirst, fatigue, bleeding, isWorking, currentNeed, true, true, true);
+    }
+
+    /**
+     * 可用性感知仲裁：缺消耗品的需求（无绷带/无食物/无水）不参与仲裁，
+     * 直接落到次优可执行需求，而不是选中后被调用方清成 {@code NONE} 遮蔽后续需求。
+     * 滞回同样受可用性门控：现行需求的消耗品耗尽时不再保留该需求。
+     */
+    public static UrgentNeed evaluateUrgentNeed(
+            float hunger,
+            float thirst,
+            float fatigue,
+            boolean bleeding,
+            boolean isWorking,
+            UrgentNeed currentNeed,
+            boolean bandageAvailable,
+            boolean foodAvailable,
+            boolean waterAvailable) {
+        if (bleeding && bandageAvailable) {
             return UrgentNeed.BANDAGE;
         }
-        if (currentNeed == UrgentNeed.EAT && hunger > HUNGER_EXIT) {
+        if (currentNeed == UrgentNeed.EAT && foodAvailable && hunger > HUNGER_EXIT) {
             return UrgentNeed.EAT;
         }
-        if (currentNeed == UrgentNeed.DRINK && thirst > THIRST_EXIT) {
+        if (currentNeed == UrgentNeed.DRINK && waterAvailable && thirst > THIRST_EXIT) {
             return UrgentNeed.DRINK;
         }
         if (currentNeed == UrgentNeed.SLEEP && fatigue > FATIGUE_EXIT) {
@@ -56,10 +75,10 @@ public final class NeedsPolicy {
         float enterThirst = isWorking ? WORK_THIRST_ENTER : IDLE_THIRST_ENTER;
         float enterFatigue = isWorking ? WORK_FATIGUE_ENTER : IDLE_FATIGUE_ENTER;
 
-        if (hunger >= enterHunger) {
+        if (foodAvailable && hunger >= enterHunger) {
             return UrgentNeed.EAT;
         }
-        if (thirst >= enterThirst) {
+        if (waterAvailable && thirst >= enterThirst) {
             return UrgentNeed.DRINK;
         }
         if (fatigue >= enterFatigue) {
