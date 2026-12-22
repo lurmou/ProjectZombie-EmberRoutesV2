@@ -177,10 +177,17 @@ public final class RangedTacticsController {
             }
 
             if (!holdActive && dist > 4.0F) {
-                // 局部一步无直达视线：向目标前侧翼 35°（距敌约 0.72*maxRange）规划 A* 绕墙角寻射界，严禁进近战
-                float desiredRing = Math.max(4.0F, Math.min(maxRange * 0.75F, dist - 2.0F));
-                float gx = tx - dirToTargetX * desiredRing + perpX * 2.2F;
-                float gy = ty - dirToTargetY * desiredRing + perpY * 2.2F;
+                // 局部一步无直达视线：向目标前侧翼规划 A* 绕墙角寻射界，严禁进近战。
+                // 目标点到敌的距离是 hypot(desiredRing, lateral)：desiredRing 必须按勾股
+                // 上限收口，否则短射程（maxRange=4）时 4.0 的环半径加 2.2 侧移会把
+                // 绕行目标放到 4.57 格、射程之外，到了还要再前推。
+                float lateral = Math.min(2.2F, maxRange * 0.55F);
+                float maxRing = (float) Math.sqrt(
+                        Math.max(0.0F, maxRange * maxRange - lateral * lateral));
+                float desiredRing = Math.min(
+                        Math.max(4.0F, Math.min(maxRange * 0.75F, dist - 2.0F)), maxRing);
+                float gx = tx - dirToTargetX * desiredRing + perpX * lateral;
+                float gy = ty - dirToTargetY * desiredRing + perpY * lateral;
                 float gdx = gx - sx;
                 float gdy = gy - sy;
                 float gl = (float) Math.hypot(gdx, gdy);
@@ -254,7 +261,13 @@ public final class RangedTacticsController {
             return Float.MAX_VALUE;
         }
         float distFromCandToTarget = (float) Math.hypot(tx - cx, ty - cy);
-        if (distFromCandToTarget > maxRange + 0.5F || distFromCandToTarget < minSafeDist * 0.65F) {
+        // 切角终点不得跨进后撤区：旧下限 0.65*minSafeDist 会放行斜前候选把射手
+        // 从安全距离（如 3.0 格）送到 1.78 格，下一 tick 上层后撤又把它拉回，
+        // 形成前冲/后撤振荡。已在后撤区内时下限取当前距离：只许侧移拉开或持平，
+        // 不许再向敌靠近。
+        float currentDist = (float) Math.hypot(tx - sx, ty - sy);
+        float minEndDist = Math.min(minSafeDist, currentDist);
+        if (distFromCandToTarget > maxRange + 0.5F || distFromCandToTarget < minEndDist) {
             return Float.MAX_VALUE;
         }
         if (losProbe != null && !losProbe.isLosClear(cx, cy, tx, ty, sz)) {
