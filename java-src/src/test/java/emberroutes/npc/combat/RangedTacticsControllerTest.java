@@ -96,4 +96,82 @@ class RangedTacticsControllerTest {
                 dir, allWalkable, alwaysClear, cmd);
         assertTrue(cmd.retreatBlocked, "Surrounded ranged NPC within 1.0m on all 4 sides must report retreatBlocked=true");
     }
+
+    @Test
+    void diagonalSidestepMustNotCrossIntoRetreatZone() {
+        RangedTacticsController.RepositionCommand cmd = new RangedTacticsController.RepositionCommand();
+        EmberSquadDirector.PassabilityProbe allWalkable = (x1, y1, x2, y2, z) -> true;
+        // 只有斜前候选（x>1）能看清目标：敌在 3.0 格（后撤线 2.55 之外）时，
+        // 斜前 35° 终点距敌 1.78 格、55° 终点 2.47 格，都跨进后撤区，必须全部拒绝；
+        // 距离 <=4 也不下发 A* 绕行，于是本 tick 不动（旧下限 0.65*2.55 会放行 35°）。
+        RangedTacticsController.LosProbe diagonalOnly = (x1, y1, x2, y2, z) -> x1 > 1.0F;
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                3.0F, 0.0F,
+                15.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                allWalkable, diagonalOnly, cmd);
+        assertFalse(cmd.shouldMove,
+                "Diagonal sidestep ending inside the retreat zone must be rejected");
+
+        // 健康对照：敌在 10 格时斜前终点距敌约 8.44 格，仍正常切角。
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                10.0F, 0.0F,
+                15.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                allWalkable, diagonalOnly, cmd);
+        assertTrue(cmd.shouldMove);
+        assertTrue(Math.hypot(10.0F - cmd.goalX, cmd.goalY) >= 2.55F);
+
+        // 已在后撤区内（敌 2.0 格）时，纯侧移终点距敌 2.33 格、比当前更远，仍应放行拉开。
+        RangedTacticsController.LosProbe lateralOnly =
+                (x1, y1, x2, y2, z) -> Math.abs(y1) >= 1.0F && Math.abs(x1) < 0.1F;
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                2.0F, 0.0F,
+                15.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                allWalkable, lateralOnly, cmd);
+        assertTrue(cmd.shouldMove);
+        assertTrue(Math.hypot(2.0F - cmd.goalX, cmd.goalY) >= 2.0F);
+    }
+
+    @Test
+    void flankGoalStaysWithinShortMaxRange() {
+        RangedTacticsController.RepositionCommand cmd = new RangedTacticsController.RepositionCommand();
+        EmberSquadDirector.PassabilityProbe allWalkable = (x1, y1, x2, y2, z) -> true;
+        RangedTacticsController.LosProbe neverClear = (x1, y1, x2, y2, z) -> false;
+
+        // 短射程 maxRange=4 且局部无直达视线：A* 绕行目标到敌距离不得超过射程
+        // （旧公式环半径 4.0 加侧移 2.2，目标距敌 4.57 格、落在射程外）。
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                10.0F, 0.0F,
+                4.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                allWalkable, neverClear, cmd);
+        assertTrue(cmd.shouldMove);
+        assertFalse(cmd.directVector);
+        double goalDist = Math.hypot(10.0F - cmd.goalX, cmd.goalY);
+        assertTrue(goalDist <= 4.001, "Flank goal must stay in range, goalDist=" + goalDist);
+        assertTrue(goalDist >= 2.55F, "Flank goal must stay out of melee, goalDist=" + goalDist);
+
+        // 健康对照：长射程绕行目标保持原口径（环半径 0.75*maxRange，距敌约 11.46 格）。
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                20.0F, 0.0F,
+                15.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                allWalkable, neverClear, cmd);
+        assertTrue(cmd.shouldMove);
+        double longGoalDist = Math.hypot(20.0F - cmd.goalX, cmd.goalY);
+        assertTrue(longGoalDist > 11.0 && longGoalDist <= 15.0,
+                "Long-range flank goal unchanged, goalDist=" + longGoalDist);
+    }
 }
