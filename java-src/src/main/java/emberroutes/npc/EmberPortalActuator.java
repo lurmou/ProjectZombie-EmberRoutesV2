@@ -41,7 +41,8 @@ public final class EmberPortalActuator {
         BLOCKED
     }
 
-    private record OpenedDoorEntry(IsoObject door, int ax, int ay, int bx, int by, int z, long openedMs) {}
+    private record OpenedDoorEntry(
+            IsoObject door, int ax, int ay, int bx, int by, int z, long openedMs, float openedSideSign) {}
 
     private final Deque<OpenedDoorEntry> openedDoors = new ArrayDeque<>(4);
     private IsoWindow pendingWindow;
@@ -143,7 +144,7 @@ public final class EmberPortalActuator {
             }
             door.ToggleDoor(npc);
             if (door.IsOpen()) {
-                trackOpenedDoor(door, fromSq, toSq);
+                trackOpenedDoor(npc, door, fromSq, toSq);
                 return ActStatus.CLEAR;
             }
             return ActStatus.BLOCKED;
@@ -156,7 +157,7 @@ public final class EmberPortalActuator {
             }
             thump.ToggleDoor(npc);
             if (thump.IsOpen()) {
-                trackOpenedDoor(thump, fromSq, toSq);
+                trackOpenedDoor(npc, thump, fromSq, toSq);
                 return ActStatus.CLEAR;
             }
             return ActStatus.BLOCKED;
@@ -262,10 +263,38 @@ public final class EmberPortalActuator {
         } catch (Throwable ignored) {}
     }
 
-    private void trackOpenedDoor(IsoObject door, IsoGridSquare a, IsoGridSquare b) {
+    private void trackOpenedDoor(IsoNPC npc, IsoObject door, IsoGridSquare a, IsoGridSquare b) {
         if (openedDoors.size() >= 4) openedDoors.pollFirst();
+        float sideSign = doorEdgeSideSign(npc.getX(), npc.getY(), a.getX(), a.getY(), b.getX(), b.getY());
         openedDoors.addLast(new OpenedDoorEntry(
-                door, a.getX(), a.getY(), b.getX(), b.getY(), a.getZ(), System.currentTimeMillis()));
+                door, a.getX(), a.getY(), b.getX(), b.getY(), a.getZ(), System.currentTimeMillis(),
+                sideSign == 0.0F ? -1.0F : sideSign));
+    }
+
+    /**
+     * NPC 相对门边中点的侧别符号：{@code a -> b} 方向为正侧（+1），反之为 -1，
+     * 恰在门边平面上为 0。纯数学，供脱机测试。
+     */
+    static float doorEdgeSideSign(float npcX, float npcY, int ax, int ay, int bx, int by) {
+        float mx = (ax + bx + 1) * 0.5F;
+        float my = (ay + by + 1) * 0.5F;
+        float dot = (npcX - mx) * (bx - ax) + (npcY - my) * (by - ay);
+        return dot > 0.0F ? 1.0F : (dot < 0.0F ? -1.0F : 0.0F);
+    }
+
+    /**
+     * 自动关门资格：开门提前量（{@link #DOOR_OPEN_ADVANCE_DIST}）大于关门最小距离
+     * （{@link #AUTO_CLOSE_MIN_DIST}），两者重叠带内若尚未穿门就关门，下一帧门户
+     * 处理又会因仍在提前量内重新开门，形成逐帧开关振荡。因此未穿门时只在退到
+     * 提前量之外才关（退让带门），已穿到开门侧对面时才允许在最小距离关。纯数学。
+     */
+    static boolean shouldAutoCloseOpenedDoor(
+            float openedSideSign, float currentSideSign, float dist, boolean doorwayOccupied) {
+        if (doorwayOccupied || !(dist >= AUTO_CLOSE_MIN_DIST)) {
+            return false;
+        }
+        boolean crossed = currentSideSign != 0.0F && currentSideSign != openedSideSign;
+        return crossed || dist > DOOR_OPEN_ADVANCE_DIST;
     }
 
     private void tickAutoCloseDoors(IsoNPC npc) {
@@ -292,7 +321,10 @@ public final class EmberPortalActuator {
                 it.remove();
                 continue;
             }
-            if (dist >= AUTO_CLOSE_MIN_DIST && !isDoorwayOccupied(npc, e)) {
+            float currentSideSign = doorEdgeSideSign(npc.getX(), npc.getY(), e.ax, e.ay, e.bx, e.by);
+            if (shouldAutoCloseOpenedDoor(
+                    e.openedSideSign, currentSideSign, dist,
+                    dist >= AUTO_CLOSE_MIN_DIST && isDoorwayOccupied(npc, e))) {
                 if (e.door instanceof IsoDoor d) d.ToggleDoor(npc);
                 else if (e.door instanceof IsoThumpable t) t.ToggleDoor(npc);
                 it.remove();
