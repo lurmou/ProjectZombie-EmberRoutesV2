@@ -174,4 +174,71 @@ class RangedTacticsControllerTest {
         assertTrue(longGoalDist > 11.0 && longGoalDist <= 15.0,
                 "Long-range flank goal unchanged, goalDist=" + longGoalDist);
     }
+
+    @Test
+    void flankGoalPicksSideWithClearLos() {
+        RangedTacticsController.RepositionCommand cmd = new RangedTacticsController.RepositionCommand();
+        EmberSquadDirector.PassabilityProbe allWalkable = (x1, y1, x2, y2, z) -> true;
+        // 只有南侧绕行目标区 (x>=1.9, y<=-2) 有清晰射界：局部侧移候选 x<=1.64
+        // 全部失败后走 A* 绕行，目标必须选南侧 (2,-2.2)，不能固定选北侧
+        // (2,+2.2)——北侧目标仍被挡、到了也打不了。
+        RangedTacticsController.LosProbe southFlankOnly =
+                (x1, y1, x2, y2, z) -> x1 >= 1.9F && y1 <= -2.0F;
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                6.0F, 0.0F,
+                15.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                allWalkable, southFlankOnly, cmd);
+        assertTrue(cmd.shouldMove);
+        assertFalse(cmd.directVector);
+        assertTrue(cmd.foundClearLos);
+        assertEquals(2.0F, cmd.goalX, 0.001F);
+        assertEquals(-2.2F, cmd.goalY, 0.001F);
+
+        // 健康对照：两侧都无 LOS 时保持原 +perp 侧目标不变。
+        RangedTacticsController.LosProbe neverClear = (x1, y1, x2, y2, z) -> false;
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                6.0F, 0.0F,
+                15.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                allWalkable, neverClear, cmd);
+        assertTrue(cmd.shouldMove);
+        assertFalse(cmd.foundClearLos);
+        assertEquals(2.0F, cmd.goalX, 0.001F);
+        assertEquals(2.2F, cmd.goalY, 0.001F);
+
+        // 健康对照：只有北侧（原 +perp 侧）有 LOS 时仍选北侧。
+        RangedTacticsController.LosProbe northFlankOnly =
+                (x1, y1, x2, y2, z) -> x1 >= 1.9F && y1 >= 2.0F;
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                6.0F, 0.0F,
+                15.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                allWalkable, northFlankOnly, cmd);
+        assertTrue(cmd.shouldMove);
+        assertTrue(cmd.foundClearLos);
+        assertEquals(2.2F, cmd.goalY, 0.001F);
+
+        // 两侧都有 LOS 时选威胁危险度低的一侧：北侧目标点站着另一只丧尸。
+        EmberSquadDirector dir = new EmberSquadDirector();
+        int standing = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_STANDING;
+        dir.upsertManualThreat(1, 2.0F, 2.2F, 0.0F, 0.0F, 0.0F, standing, 1000L);
+        RangedTacticsController.LosProbe flankOnly = (x1, y1, x2, y2, z) -> x1 >= 1.9F;
+        RangedTacticsController.computeRangedReposition(
+                0.0F, 0.0F, 0,
+                6.0F, 0.0F,
+                15.0F, 2.55F,
+                false, false,
+                false, 0.0F, 0.0F, 0.0F,
+                dir, allWalkable, flankOnly, cmd);
+        assertTrue(cmd.shouldMove);
+        assertTrue(cmd.foundClearLos);
+        assertEquals(-2.2F, cmd.goalY, 0.001F);
+    }
 }
