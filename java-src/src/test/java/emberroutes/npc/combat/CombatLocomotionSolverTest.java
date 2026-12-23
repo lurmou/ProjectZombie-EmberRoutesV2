@@ -178,6 +178,64 @@ class CombatLocomotionSolverTest {
     }
 
     @Test
+    void proneSafeSideSprinterThresholdAppliesPerThreatNotOnlyNearestStanding() {
+        int standing = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_STANDING;
+        int sprinter = standing | CombatTargetState.FLAG_SPRINTER;
+        int prone = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_PRONE_OR_CRAWL;
+        CombatLocomotionSolver.SafeSideGuard guard = new CombatLocomotionSolver.SafeSideGuard();
+
+        // 更近的普通站立者 (13.0,10) 在自身 2.25 阈值外，跑者 (13.5,10) 已进入自身 3.80 阈值：
+        // 旧逻辑只看最近一只（普通）会漏判，脚边倒地尸 (11.1,10) 的禁区半平面也不会建立。
+        EmberSquadDirector masked = new EmberSquadDirector();
+        masked.upsertManualThreat(1, 13.0F, 10.0F, 0.0F, 0.0F, 0.0F, standing, 1000L);
+        masked.upsertManualThreat(2, 13.5F, 10.0F, 0.0F, 0.0F, 0.0F, sprinter, 1000L);
+        masked.upsertManualThreat(3, 11.1F, 10.0F, 0.0F, 0.0F, 0.0F, prone, 1000L);
+        CombatLocomotionSolver.evaluateProneSafeSide(masked, 10.0F, 10.0F, 0, guard);
+        assertTrue(guard.standingOverrideProne, "Sprinter inside its own threshold must override prone");
+        assertTrue(guard.hasForbiddenHalfSpace);
+        assertTrue(guard.isPointInForbiddenPocket(11.5F, 10.0F, 0.15F));
+
+        // 跑者在 3.79（3.80 阈值内侧；13.8F-10.0F 的 float 值略大于 3.80F，不作精确边界）、
+        // 同样被普通站立者遮蔽：仍命中。
+        EmberSquadDirector boundary = new EmberSquadDirector();
+        boundary.upsertManualThreat(1, 13.0F, 10.0F, 0.0F, 0.0F, 0.0F, standing, 1000L);
+        boundary.upsertManualThreat(2, 13.79F, 10.0F, 0.0F, 0.0F, 0.0F, sprinter, 1000L);
+        CombatLocomotionSolver.evaluateProneSafeSide(boundary, 10.0F, 10.0F, 0, guard);
+        assertTrue(guard.standingOverrideProne);
+        assertFalse(guard.hasForbiddenHalfSpace, "No prone threat, no forbidden half-space");
+
+        // 健康对照：跑者在 3.81（自身阈值外）+ 普通在 3.0（自身阈值外）不触发。
+        EmberSquadDirector outside = new EmberSquadDirector();
+        outside.upsertManualThreat(1, 13.0F, 10.0F, 0.0F, 0.0F, 0.0F, standing, 1000L);
+        outside.upsertManualThreat(2, 13.81F, 10.0F, 0.0F, 0.0F, 0.0F, sprinter, 1000L);
+        outside.upsertManualThreat(3, 11.1F, 10.0F, 0.0F, 0.0F, 0.0F, prone, 1000L);
+        CombatLocomotionSolver.evaluateProneSafeSide(outside, 10.0F, 10.0F, 0, guard);
+        assertFalse(guard.standingOverrideProne);
+        assertFalse(guard.hasForbiddenHalfSpace);
+
+        // 健康对照：普通站立者恰在 2.25 边界触发、2.26 不触发；跑者单独 3.5 触发（原有行为）。
+        EmberSquadDirector normalEdge = new EmberSquadDirector();
+        normalEdge.upsertManualThreat(1, 12.25F, 10.0F, 0.0F, 0.0F, 0.0F, standing, 1000L);
+        CombatLocomotionSolver.evaluateProneSafeSide(normalEdge, 10.0F, 10.0F, 0, guard);
+        assertTrue(guard.standingOverrideProne);
+        EmberSquadDirector normalOutside = new EmberSquadDirector();
+        normalOutside.upsertManualThreat(1, 12.26F, 10.0F, 0.0F, 0.0F, 0.0F, standing, 1000L);
+        CombatLocomotionSolver.evaluateProneSafeSide(normalOutside, 10.0F, 10.0F, 0, guard);
+        assertFalse(guard.standingOverrideProne);
+        EmberSquadDirector sprinterAlone = new EmberSquadDirector();
+        sprinterAlone.upsertManualThreat(1, 13.5F, 10.0F, 0.0F, 0.0F, 0.0F, sprinter, 1000L);
+        CombatLocomotionSolver.evaluateProneSafeSide(sprinterAlone, 10.0F, 10.0F, 0, guard);
+        assertTrue(guard.standingOverrideProne);
+
+        // 健康对照：被遮蔽的跑者在另一层（z 差 1）不触发。
+        EmberSquadDirector otherFloor = new EmberSquadDirector();
+        otherFloor.upsertManualThreat(1, 13.0F, 10.0F, 0.0F, 0.0F, 0.0F, standing, 1000L);
+        otherFloor.upsertManualThreat(2, 13.5F, 10.0F, 1.0F, 0.0F, 0.0F, sprinter, 1000L);
+        CombatLocomotionSolver.evaluateProneSafeSide(otherFloor, 10.0F, 10.0F, 0, guard);
+        assertFalse(guard.standingOverrideProne);
+    }
+
+    @Test
     void meleeAdvanceClosesInAgainstFourZombieGroupInsteadOfOrbitingAway() {
         EmberSquadDirector dir = new EmberSquadDirector();
         int standing = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_STANDING;
