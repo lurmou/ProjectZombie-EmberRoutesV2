@@ -298,7 +298,7 @@ public final class VehicleSeatRegistry {
                 String occupant = (seatedNpcIds != null && e < seatedNpcIds.length) ? seatedNpcIds[e] : null;
                 if (occupant != null && !occupant.isEmpty() && !occupant.equals(npcId) && !PENDING_SHIFTS.containsKey(occupant)) {
                     PENDING_SHIFTS.put(occupant, new ShiftOrder(vehicle, s));
-                    return new SeatAllocation(-1, -1, true, occupant, s);
+                    return new SeatAllocation(-1, e, true, occupant, s);
                 }
             }
         }

@@ -97,6 +97,8 @@ class VehicleSeatRegistryTest {
         assertTrue(shiftAlloc.shiftRequested());
         assertEquals("npc_1", shiftAlloc.shiftBlockerNpcId());
         assertEquals(2, shiftAlloc.shiftTargetSeat());
+        assertEquals(1, shiftAlloc.transitEntrySeat(),
+                "Waiter must wait at the doorway seat being vacated");
 
         // 若同一瞬第 3 名随从也申请上车，不得向同一个深座/同一名堵门者重复撞车派单
         SeatAllocation secondShift = VehicleSeatRegistry.chooseAndReserve(
@@ -111,6 +113,28 @@ class VehicleSeatRegistryTest {
         VehicleSeatRegistry.releaseForNpc("npc_2");
         VehicleSeatRegistry.reset();
         assertFalse(VehicleSeatRegistry.isSeatReservedByOther(van, 2, "npc_3"));
+    }
+
+    @Test
+    void doorwayShiftAllocationCarriesNonFrontDoorwaySeatForWaiter() {
+        Object van = new Object();
+        // 6 座：1=前右直通(玩家占), 2=深座空, 3=后右直通(npc_1 堵门), 4=深座占, 5=后左直通(玩家占)
+        boolean[] installed = { true, true, true, true, true, true };
+        boolean[] occupied = { true, true, false, true, true, true };
+        String[] seated = { null, null, null, "npc_1", "npc_a", null };
+        boolean[] direct = { true, true, false, true, false, true };
+        boolean[][] canSwitch = new boolean[6][6];
+        canSwitch[3][2] = true;
+        float[] distSq = { 9.0F, 1.0F, 99.0F, 4.0F, 99.0F, 16.0F };
+
+        SeatAllocation shift = VehicleSeatRegistry.chooseAndReserve(
+                van, "npc_2", 6, installed, occupied, seated, direct, canSwitch, distSq);
+        assertNotNull(shift);
+        assertTrue(shift.shiftRequested());
+        assertEquals("npc_1", shift.shiftBlockerNpcId());
+        assertEquals(2, shift.shiftTargetSeat());
+        assertEquals(3, shift.transitEntrySeat(),
+                "Waiter must wait at doorway seat 3, not fall back to front seat 1");
     }
 
     @Test
