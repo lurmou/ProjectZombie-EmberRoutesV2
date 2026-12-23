@@ -176,8 +176,7 @@ public final class CombatLocomotionSolver {
         if (director == null) {
             return;
         }
-        float nearestStandingDist = Float.MAX_VALUE;
-        boolean nearestStandingSprinter = false;
+        boolean standingThreatNear = false;
         float nearestProneX = 0.0F;
         float nearestProneY = 0.0F;
         float nearestProneDist = Float.MAX_VALUE;
@@ -189,9 +188,11 @@ public final class CombatLocomotionSolver {
             }
             float d = (float) Math.hypot(t.x - selfX, t.y - selfY);
             if (CombatTargetState.isStanding(t.stateMask)) {
-                if (d < nearestStandingDist) {
-                    nearestStandingDist = d;
-                    nearestStandingSprinter = CombatTargetState.isSprinter(t.stateMask);
+                // 阈值按每只威胁自身判定：跑者 3.80、普通 2.25。只看最近一只会漏掉
+                // 被更近的普通站立者遮蔽、但已进入自身阈值的跑者。
+                float standThreatThreshold = CombatTargetState.isSprinter(t.stateMask) ? 3.80F : 2.25F;
+                if (d <= standThreatThreshold) {
+                    standingThreatNear = true;
                 }
             } else if (CombatTargetState.isProneOrCrawl(t.stateMask)
                     || CombatTargetState.isPostureTransition(t.stateMask)) {
@@ -203,8 +204,7 @@ public final class CombatLocomotionSolver {
             }
         }
 
-        float standThreatThreshold = nearestStandingSprinter ? 3.80F : 2.25F;
-        if (nearestStandingDist <= standThreatThreshold) {
+        if (standingThreatNear) {
             out.standingOverrideProne = true;
             if (nearestProneDist <= 2.10F) {
                 float dx = nearestProneX - selfX;
