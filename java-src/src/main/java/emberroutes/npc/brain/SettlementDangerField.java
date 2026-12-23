@@ -187,6 +187,29 @@ public final class SettlementDangerField {
         return distThreatSq > Math.min(36.0F, currentThreatDistSq);
     }
 
+    /**
+     * 候选锚点到全部缓存威胁样本的最近距离平方（与 {@link #evaluate} 同一楼层容差）。
+     * 只看最近的那一只会把锚点选到第二只丧尸怀里：背向最近威胁的候选得分最高，
+     * 却可能正落在背后的散尸旁。无同层样本时返回 {@code +∞}（不构成约束）。
+     */
+    static float nearestThreatDistSq(
+            float px, float py, float npcZ, float[] xs, float[] ys, float[] zs, int count) {
+        float best = Float.POSITIVE_INFINITY;
+        int n = Math.max(0, Math.min(count, Math.min(xs.length, Math.min(ys.length, zs.length))));
+        for (int i = 0; i < n; i++) {
+            if (Math.abs(zs[i] - npcZ) > THREAT_Z_TOL) {
+                continue;
+            }
+            float dx = px - xs[i];
+            float dy = py - ys[i];
+            float dSq = dx * dx + dy * dy;
+            if (dSq < best) {
+                best = dSq;
+            }
+        }
+        return best;
+    }
+
     private static void findSafeAnchor(IsoNPC npc, BrainContext ctx, float currentThreatDistSq) {
         IsoCell cell = IsoWorld.instance != null ? IsoWorld.instance.currentCell : null;
         if (cell == null) {
@@ -223,7 +246,9 @@ public final class SettlementDangerField {
                 if (!EmberTargetProjector.canStandClean(npc, px, py, z)) {
                     continue;
                 }
-                float distThreatSq = (px - ctx.threatX) * (px - ctx.threatX) + (py - ctx.threatY) * (py - ctx.threatY);
+                // 门禁与评分都用对全部缓存威胁的最近距离（maximin），不用只对最近
+                // 那一只的距离：否则背向最近威胁、却贴着第二只丧尸的锚点得分最高。
+                float distThreatSq = nearestThreatDistSq(px, py, npc.getZ(), Z_X, Z_Y, Z_Z, cachedCount);
                 if (!isAnchorThreatDistanceAcceptable(distThreatSq, currentThreatDistSq)) {
                     continue;
                 }
