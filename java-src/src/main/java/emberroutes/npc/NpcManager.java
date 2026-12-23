@@ -974,24 +974,37 @@ public final class NpcManager {
         if (cell == null) return 0;
         syncOwningCell(cell);
         if (loadedForCurrentSave) return 0;
-        loadedForCurrentSave = true;
 
         File saveFile = resolveSaveFile();
-        if (saveFile == null || !saveFile.isFile()) return 0;
+        if (saveFile == null || !saveFile.isFile()) {
+            // 无存档即空档加载成功，允许后续存盘新建文件。
+            loadedForCurrentSave = true;
+            return 0;
+        }
 
         int loadedCount = 0;
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(saveFile)))) {
             int magic = in.readInt();
             int version = in.readInt();
             if (magic != NpcSnapshot.FILE_MAGIC || version != NpcSnapshot.FILE_VERSION) {
+                // 不标记已加载：saveAllToDisk 的门闩继续拒绝覆写，保留原文件待恢复/降级处理。
                 DebugLog.log("[EmberRoutes] Ignoring incompatible NPC binary save header");
                 return 0;
             }
             int savedSeq = in.readInt();
-            nextIdSeq = Math.max(nextIdSeq, savedSeq);
             int count = in.readInt();
+            if (count < 0 || count > 10000) {
+                throw new java.io.IOException("Invalid NPC snapshot count: " + count);
+            }
+            // 先整表解析成功再登记：中途失败不留半截 records，也不标记已加载，
+            // 否则下一次存盘会用子集覆写原文件、其余 NPC 永久丢失。
+            List<NpcSnapshot> parsed = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
-                NpcSnapshot snap = NpcSnapshot.readFrom(in);
+                parsed.add(NpcSnapshot.readFrom(in));
+            }
+            nextIdSeq = Math.max(nextIdSeq, savedSeq);
+            loadedForCurrentSave = true;
+            for (NpcSnapshot snap : parsed) {
                 if (snap.npcId == null || snap.npcId.isEmpty() || records.containsKey(snap.npcId)) {
                     continue;
                 }

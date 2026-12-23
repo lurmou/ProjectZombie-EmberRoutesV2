@@ -34,6 +34,9 @@ public final class NpcSnapshot {
     public static final int FILE_VERSION = 1;
     private static final int INITIAL_BUF_BYTES = 8192;
     private static final int MAX_BUF_BYTES = 32 * 1024 * 1024;
+    // 读档长度前缀上限：先校验再分配，损坏存档以 IOException 失败而不是按声明长度 OOM。
+    private static final int MAX_STRING_BYTES = 64 * 1024;
+    private static final int MAX_INDEX_ENTRIES = 4096;
 
     @FunctionalInterface
     public interface BufferWriter {
@@ -421,7 +424,7 @@ public final class NpcSnapshot {
         s.primaryItemIndex = in.readInt();
         s.secondaryItemIndex = in.readInt();
 
-        int wLen = Math.max(0, in.readInt());
+        int wLen = readEntryCount(in, "worn");
         s.wornLocations = new String[wLen];
         s.wornItemIndexes = new int[wLen];
         for (int i = 0; i < wLen; i++) {
@@ -429,7 +432,7 @@ public final class NpcSnapshot {
             s.wornItemIndexes[i] = in.readInt();
         }
 
-        int aLen = Math.max(0, in.readInt());
+        int aLen = readEntryCount(in, "attached");
         s.attachedLocations = new String[aLen];
         s.attachedItemIndexes = new int[aLen];
         for (int i = 0; i < aLen; i++) {
@@ -461,9 +464,20 @@ public final class NpcSnapshot {
         out.write(utf);
     }
 
+    private static int readEntryCount(DataInputStream in, String what) throws IOException {
+        int len = in.readInt();
+        if (len < 0 || len > MAX_INDEX_ENTRIES) {
+            throw new IOException("Invalid " + what + " entry count in NPC snapshot: " + len);
+        }
+        return len;
+    }
+
     private static String readString(DataInputStream in) throws IOException {
         int len = in.readInt();
-        if (len < 0) return null;
+        if (len == -1) return null;
+        if (len < -1 || len > MAX_STRING_BYTES) {
+            throw new IOException("Invalid string length in NPC snapshot: " + len);
+        }
         byte[] utf = in.readNBytes(len);
         if (utf.length != len) {
             throw new IOException("Unexpected EOF reading UTF string");
@@ -482,7 +496,10 @@ public final class NpcSnapshot {
 
     private static byte[] readBytes(DataInputStream in) throws IOException {
         int len = in.readInt();
-        if (len < 0) return null;
+        if (len == -1) return null;
+        if (len < -1 || len > MAX_BUF_BYTES) {
+            throw new IOException("Invalid chunk length in NPC snapshot: " + len);
+        }
         byte[] data = in.readNBytes(len);
         if (data.length != len) {
             throw new IOException("Unexpected EOF reading binary chunk");
