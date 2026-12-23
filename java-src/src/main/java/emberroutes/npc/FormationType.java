@@ -13,12 +13,12 @@ public enum FormationType {
 
     public static FormationType fromString(String raw, FormationType fallback) {
         if (raw == null || raw.isBlank()) {
-            return fallback != null ? fallback : WEDGE;
+            return fallback;
         }
         try {
             return valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
-            return fallback != null ? fallback : WEDGE;
+            return fallback;
         }
     }
 

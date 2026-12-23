@@ -12,12 +12,12 @@ public enum RulesOfEngagement {
 
     public static RulesOfEngagement fromString(String raw, RulesOfEngagement fallback) {
         if (raw == null || raw.isBlank()) {
-            return fallback != null ? fallback : FREE_FIRE;
+            return fallback;
         }
         try {
             return valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
-            return fallback != null ? fallback : FREE_FIRE;
+            return fallback;
         }
     }
 

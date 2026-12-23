@@ -22,12 +22,12 @@ public enum FormationSpacing {
 
     public static FormationSpacing fromString(String raw, FormationSpacing fallback) {
         if (raw == null || raw.isBlank()) {
-            return fallback != null ? fallback : STANDARD;
+            return fallback;
         }
         try {
             return valueOf(raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
-            return fallback != null ? fallback : STANDARD;
+            return fallback;
         }
     }
 
