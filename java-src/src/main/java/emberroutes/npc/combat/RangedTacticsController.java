@@ -186,8 +186,23 @@ public final class RangedTacticsController {
                         Math.max(0.0F, maxRange * maxRange - lateral * lateral));
                 float desiredRing = Math.min(
                         Math.max(4.0F, Math.min(maxRange * 0.75F, dist - 2.0F)), maxRing);
-                float gx = tx - dirToTargetX * desiredRing + perpX * lateral;
-                float gy = ty - dirToTargetY * desiredRing + perpY * lateral;
+                // 两侧绕行目标都评估：固定选 +perp 侧时，该侧目标可能仍被墙挡住
+                // LOS（到了也打不了、下一 tick 再绕），而另一侧明明有清晰射界；
+                // 侧移候选早已要求 LOS 清晰，绕行目标不能例外。优先 LOS 清晰侧，
+                // 其次威胁危险度低侧，同分保持原 +perp 侧（行为不变）。
+                float plusX = tx - dirToTargetX * desiredRing + perpX * lateral;
+                float plusY = ty - dirToTargetY * desiredRing + perpY * lateral;
+                float minusX = tx - dirToTargetX * desiredRing - perpX * lateral;
+                float minusY = ty - dirToTargetY * desiredRing - perpY * lateral;
+                boolean plusLos = losProbe == null || losProbe.isLosClear(plusX, plusY, tx, ty, sz);
+                boolean minusLos = losProbe == null || losProbe.isLosClear(minusX, minusY, tx, ty, sz);
+                float plusDanger = CombatLocomotionSolver.evaluatePointThreatDanger(plusX, plusY, sz, director);
+                float minusDanger = CombatLocomotionSolver.evaluatePointThreatDanger(minusX, minusY, sz, director);
+                boolean pickMinus = (minusLos && !plusLos)
+                        || (minusLos == plusLos && minusDanger < plusDanger);
+                float gx = pickMinus ? minusX : plusX;
+                float gy = pickMinus ? minusY : plusY;
+                boolean goalLosClear = pickMinus ? minusLos : plusLos;
                 float gdx = gx - sx;
                 float gdy = gy - sy;
                 float gl = (float) Math.hypot(gdx, gdy);
@@ -196,7 +211,7 @@ public final class RangedTacticsController {
                     out.run = gl > 4.5F;
                     out.aimWhileMoving = false;
                     out.directVector = false;
-                    out.foundClearLos = false;
+                    out.foundClearLos = goalLosClear;
                     out.goalX = gx;
                     out.goalY = gy;
                     out.dirX = gdx / gl;
