@@ -19,12 +19,12 @@ public final class SquadTacticalConfig {
 
         public static OrderMode fromString(String raw, OrderMode fallback) {
             if (raw == null || raw.isBlank()) {
-                return fallback != null ? fallback : FOLLOW;
+                return fallback;
             }
             try {
                 return valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
             } catch (IllegalArgumentException ignored) {
-                return fallback != null ? fallback : FOLLOW;
+                return fallback;
             }
         }
     }
