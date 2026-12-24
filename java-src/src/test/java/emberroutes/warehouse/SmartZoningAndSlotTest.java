@@ -266,6 +266,41 @@ class SmartZoningAndSlotTest {
     }
 
     @Test
+    void categoryOverridesNormalizeKeyAndNodeAtRegistration() {
+        try {
+            // Mixed-case node: consumers compare against lowercase literals
+            // ("weapons." prefix, preset groups), so registration must store
+            // the canonical lowercase node.
+            WarehouseFastIndex.registerCategoryOverride("Base.CustomAxe", " Weapons.Guns ");
+            assertEquals("weapons.guns", WarehouseFastIndex.classifyItemFacts(
+                    "Base.CustomAxe", "Normal", "Normal", Set.of(),
+                    false, false, false, false, false, false, false, false, false));
+
+            // Whitespace-only node registers nothing instead of classifying
+            // the item as the empty category.
+            WarehouseFastIndex.registerCategoryOverride("Base.BlankNode", "   ");
+            assertNotEquals("", WarehouseFastIndex.classifyItemFacts(
+                    "Base.BlankNode", "Normal", "Normal", Set.of(),
+                    false, false, false, false, false, false, false, false, false));
+
+            // Tag keys tolerate spacing after the prefix, matching the
+            // trimmed/lowercased tag lookup.
+            WarehouseFastIndex.registerCategoryOverride("tag: Medical", "Medical.Pills");
+            assertEquals("medical.pills", WarehouseFastIndex.classifyItemFacts(
+                    "Base.CustomPills", "Normal", "Normal", Set.of("medical"),
+                    false, false, false, false, false, false, false, false, false));
+
+            // Healthy form unchanged: exact fullType override still wins.
+            WarehouseFastIndex.registerCategoryOverride("Base.Hammer", "tools");
+            assertEquals("tools", WarehouseFastIndex.classifyItemFacts(
+                    "Base.Hammer", "Normal", "Normal", Set.of(),
+                    false, false, false, false, false, false, false, false, false));
+        } finally {
+            WarehouseFastIndex.clearCategoryOverrides();
+        }
+    }
+
+    @Test
     void groupRulesResolveBySpecificityInBothDirections() {
         // allow 父分类 + deny 子分类：子分类例外拒收，其余子分类照常收
         ContainerFilterRule allowParentDenyChild = new ContainerFilterRule();
