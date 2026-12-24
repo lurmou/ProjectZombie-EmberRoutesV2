@@ -19,11 +19,16 @@ public final class CqbController {
     private int phaseCount;
     private int phaseCursor;
     private double phaseTimerSec;
+    /** 已应用的队员错位顺位与当时的相位数：周期性重扫（750ms）不得反复把游标钉回顺位。 */
+    private int memberOffsetRank = -1;
+    private int memberOffsetPhaseCount;
 
     public void reset() {
         phaseCount = 0;
         phaseCursor = 0;
         phaseTimerSec = 0.0;
+        memberOffsetRank = -1;
+        memberOffsetPhaseCount = 0;
     }
 
     public int getPhaseCount() {
@@ -115,13 +120,22 @@ public final class CqbController {
         return -1;
     }
 
-    /** CQB 模式下按队员顺位错开警戒扇区相位游标，避免多名射手盯死同一开口。 */
+    /**
+     * CQB 模式下按队员顺位错开警戒扇区相位游标，避免多名射手盯死同一开口。
+     * 错位只在顺位或相位数变化时应用一次：调用方每 750ms 重扫扇区并重复调用本方法，
+     * 若每次都重置游标，0.85s 驻留轮转会被钉回顺位、其余相位永远轮不到。
+     */
     public void applyMemberPhaseOffset(int memberRank, int squadCount) {
         int activePhases = Math.max(1, Math.min(MAX_PHASES, phaseCount));
         if (squadCount <= 1 || memberRank < 0) {
             return;
         }
+        if (memberRank == memberOffsetRank && activePhases == memberOffsetPhaseCount) {
+            return;
+        }
         this.phaseCursor = Math.floorMod(memberRank, activePhases);
+        this.memberOffsetRank = memberRank;
+        this.memberOffsetPhaseCount = activePhases;
     }
 
     /** 室内 CQB 队形自适应：窄通道/2 格净空以内自动切换纵队（COLUMN），开阔室内大厅展开横排（LINE）。 */
