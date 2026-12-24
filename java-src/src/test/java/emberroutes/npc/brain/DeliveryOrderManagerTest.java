@@ -108,4 +108,60 @@ class DeliveryOrderManagerTest {
                 DeliveryOrderManager.OrderStatus.COMPLETED,
                 DeliveryOrderManager.getOrder(orderId).status);
     }
+
+    @Test
+    void terminalOrdersAreAbsorbingAgainstLateSettlement() {
+        // COMPLETED: late fallback settlement must not flip it, partial must not count.
+        String doneId = DeliveryOrderManager.submitOrder("s1", 0, "Base.Plank", 10, 0.0);
+        assertTrue(DeliveryOrderManager.markAssigned(doneId, "npc_1"));
+        DeliveryOrderManager.recordDeliveredBatch(doneId, "npc_1", 10, false);
+        assertEquals(DeliveryOrderManager.OrderStatus.COMPLETED,
+                DeliveryOrderManager.getOrder(doneId).status);
+        DeliveryOrderManager.recordDeliveredBatch(doneId, "npc_1", 0, true);
+        DeliveryOrderManager.markFallbackPickupOut(doneId);
+        assertEquals(DeliveryOrderManager.OrderStatus.COMPLETED,
+                DeliveryOrderManager.getOrder(doneId).status);
+        assertFalse(DeliveryOrderManager.cancelOrder(doneId));
+
+        // FALLBACK_PICKUP_OUT: late handover settlement must not flip it.
+        String fallbackId = DeliveryOrderManager.submitOrder("s1", 0, "Base.Plank", 2, 0.0);
+        DeliveryOrderManager.markFallbackPickupOut(fallbackId);
+        DeliveryOrderManager.recordDeliveredBatch(fallbackId, null, 2, false);
+        DeliveryOrderManager.markCompleted(fallbackId);
+        DeliveryOrderManager.recordPartialProgress(fallbackId, 2);
+        assertEquals(DeliveryOrderManager.OrderStatus.FALLBACK_PICKUP_OUT,
+                DeliveryOrderManager.getOrder(fallbackId).status);
+        assertEquals(0, DeliveryOrderManager.getOrder(fallbackId).deliveredCount);
+
+        // Completed before full delivery: late partial batch must not resurrect to PENDING.
+        String earlyId = DeliveryOrderManager.submitOrder("s1", 0, "Base.Plank", 10, 0.0);
+        DeliveryOrderManager.markCompleted(earlyId);
+        DeliveryOrderManager.recordDeliveredBatch(earlyId, null, 3, false);
+        DeliveryOrderManager.recordPartialProgress(earlyId, 4);
+        assertEquals(DeliveryOrderManager.OrderStatus.COMPLETED,
+                DeliveryOrderManager.getOrder(earlyId).status);
+        assertEquals(0, DeliveryOrderManager.getOrder(earlyId).deliveredCount);
+        assertTrue(DeliveryOrderManager.getPendingOrders("s1").isEmpty());
+
+        // CANCELLED: repeated cancel reports false, late settlement stays ignored.
+        String cancelledId = DeliveryOrderManager.submitOrder("s1", 0, "Base.Plank", 1, 0.0);
+        assertTrue(DeliveryOrderManager.cancelOrder(cancelledId));
+        assertFalse(DeliveryOrderManager.cancelOrder(cancelledId));
+        DeliveryOrderManager.recordDeliveredBatch(cancelledId, null, 1, false);
+        assertEquals(DeliveryOrderManager.OrderStatus.CANCELLED,
+                DeliveryOrderManager.getOrder(cancelledId).status);
+
+        // Healthy path unchanged: partial returns to PENDING, final batch completes.
+        String healthyId = DeliveryOrderManager.submitOrder("s1", 0, "Base.Plank", 3, 0.0);
+        assertTrue(DeliveryOrderManager.markAssigned(healthyId, "npc_2"));
+        DeliveryOrderManager.recordPartialProgress(healthyId, 1);
+        DeliveryOrderManager.recordDeliveredBatch(healthyId, "npc_2", 1, false);
+        assertEquals(DeliveryOrderManager.OrderStatus.PENDING,
+                DeliveryOrderManager.getOrder(healthyId).status);
+        assertTrue(DeliveryOrderManager.markAssigned(healthyId, "npc_3"));
+        DeliveryOrderManager.recordDeliveredBatch(healthyId, "npc_3", 1, false);
+        assertEquals(DeliveryOrderManager.OrderStatus.COMPLETED,
+                DeliveryOrderManager.getOrder(healthyId).status);
+        assertEquals(3, DeliveryOrderManager.getOrder(healthyId).deliveredCount);
+    }
 }
