@@ -416,12 +416,15 @@ public final class SelfAidActionNode extends StateNode {
         if (npc.getStats() != null) {
             float h = npc.getStats().get(CharacterStat.HUNGER);
             float t = npc.getStats().get(CharacterStat.THIRST);
-            UrgentNeed need = NeedsPolicy.evaluateUrgentNeed(
-                    h, t, 0.0F, false, false, UrgentNeed.NONE);
-            if (need == UrgentNeed.EAT && EatFoodAction.findBestEdibleFood(npc) != null) {
+            // 缺消耗品的需求不遮蔽次优需求（无食物时口渴仍喝水），与据点侧仲裁同口径。
+            UrgentNeed need = NeedsPolicy.evaluateFieldEatDrinkNeed(
+                    h, t,
+                    () -> EatFoodAction.findBestEdibleFood(npc) != null,
+                    () -> DrinkWaterAction.findCleanWaterContainer(npc) != null);
+            if (need == UrgentNeed.EAT) {
                 return FieldKind.EAT;
             }
-            if (need == UrgentNeed.DRINK && DrinkWaterAction.findCleanWaterContainer(npc) != null) {
+            if (need == UrgentNeed.DRINK) {
                 return FieldKind.DRINK;
             }
         }

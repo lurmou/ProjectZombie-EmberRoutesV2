@@ -71,4 +71,48 @@ class NeedsPolicyTest {
         assertEquals(UrgentNeed.EAT, NeedsPolicy.evaluateUrgentNeed(
                 0.90F, 0.90F, 0.0F, false, false, UrgentNeed.NONE, true, true, true));
     }
+
+    @Test
+    void fieldEatDrinkMissingFoodDoesNotMaskThirst() {
+        // 无食物时饥饿不遮蔽口渴：落到可执行的 DRINK（战间自理与据点侧同口径）。
+        assertEquals(UrgentNeed.DRINK,
+                NeedsPolicy.evaluateFieldEatDrinkNeed(0.60F, 0.60F, () -> false, () -> true));
+        // 健康对照：两者都有时仍优先 EAT；只有口渴有水时 DRINK。
+        assertEquals(UrgentNeed.EAT,
+                NeedsPolicy.evaluateFieldEatDrinkNeed(0.60F, 0.60F, () -> true, () -> true));
+        assertEquals(UrgentNeed.DRINK,
+                NeedsPolicy.evaluateFieldEatDrinkNeed(0.10F, 0.60F, () -> false, () -> true));
+        // 消耗品都缺或未达阈值时 NONE。
+        assertEquals(UrgentNeed.NONE,
+                NeedsPolicy.evaluateFieldEatDrinkNeed(0.60F, 0.60F, () -> false, () -> false));
+        assertEquals(UrgentNeed.NONE,
+                NeedsPolicy.evaluateFieldEatDrinkNeed(0.60F, 0.10F, () -> false, () -> true));
+        assertEquals(UrgentNeed.NONE,
+                NeedsPolicy.evaluateFieldEatDrinkNeed(0.10F, 0.10F, () -> true, () -> true));
+    }
+
+    @Test
+    void fieldEatDrinkOnlyQueriesSelectedNeedAvailability() {
+        int[] queries = {0, 0};
+        // 未达阈值不触发任何背包扫描。
+        assertEquals(UrgentNeed.NONE, NeedsPolicy.evaluateFieldEatDrinkNeed(
+                0.10F, 0.10F,
+                () -> { queries[0]++; return true; },
+                () -> { queries[1]++; return true; }));
+        assertEquals(0, queries[0]);
+        assertEquals(0, queries[1]);
+        // EAT 可执行时不查水；无食物落到 DRINK 时每项至多查一次。
+        assertEquals(UrgentNeed.EAT, NeedsPolicy.evaluateFieldEatDrinkNeed(
+                0.60F, 0.60F,
+                () -> { queries[0]++; return true; },
+                () -> { queries[1]++; return true; }));
+        assertEquals(1, queries[0]);
+        assertEquals(0, queries[1]);
+        assertEquals(UrgentNeed.DRINK, NeedsPolicy.evaluateFieldEatDrinkNeed(
+                0.60F, 0.60F,
+                () -> { queries[0]++; return false; },
+                () -> { queries[1]++; return true; }));
+        assertEquals(2, queries[0]);
+        assertEquals(1, queries[1]);
+    }
 }
