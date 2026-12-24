@@ -134,4 +134,42 @@ class CombatMicroKernelsTest {
         cqb.stepSectorSweep(cqbAim, 0.0F, 0.0F, 0.0F, 0.0F, 8.0F, 0.90);
         assertEquals(1, cqb.getPhaseCursor());
     }
+
+    @Test
+    void cqbMemberOffsetAppliesOnceNotOnEveryRescan() {
+        // 健康形态：首次按顺位错位（rank 1 -> 相位 1）。
+        CqbController cqb = new CqbController();
+        cqb.setSectorYaws(new float[]{0.0F, 1.0F, 2.0F, -1.5F}, 4);
+        cqb.applyMemberPhaseOffset(1, 3);
+        assertEquals(1, cqb.getPhaseCursor());
+
+        // 驻留到期轮转到相位 2 后，750ms 重扫的重复调用不得把游标钉回顺位 1，
+        // 否则相位 0/3 永远轮不到（旧逻辑 60s 内只在 1/2 间振荡）。
+        cqb.stepSectorSweep(null, 0.0F, 0.0F, 0.0F, 0.0F, 8.0F, 0.90);
+        assertEquals(2, cqb.getPhaseCursor());
+        cqb.applyMemberPhaseOffset(1, 3);
+        assertEquals(2, cqb.getPhaseCursor());
+        cqb.stepSectorSweep(null, 0.0F, 0.0F, 0.0F, 0.0F, 8.0F, 0.90);
+        cqb.applyMemberPhaseOffset(1, 3);
+        assertEquals(3, cqb.getPhaseCursor());
+
+        // 顺位变化时重新错位；单人/负顺位不改游标（健康对照）。
+        cqb.applyMemberPhaseOffset(6, 3);
+        assertEquals(2, cqb.getPhaseCursor());
+        cqb.applyMemberPhaseOffset(0, 1);
+        assertEquals(2, cqb.getPhaseCursor());
+        cqb.applyMemberPhaseOffset(-1, 3);
+        assertEquals(2, cqb.getPhaseCursor());
+
+        // 相位数变化时重新错位：4 -> 2 相位，rank 6 落到相位 0。
+        cqb.setSectorYaws(new float[]{0.0F, 1.0F}, 2);
+        cqb.applyMemberPhaseOffset(6, 3);
+        assertEquals(0, cqb.getPhaseCursor());
+
+        // reset 后同一顺位可再次应用（不被旧记录挡住）。
+        cqb.reset();
+        cqb.setSectorYaws(new float[]{0.0F, 1.0F, 2.0F, -1.5F}, 4);
+        cqb.applyMemberPhaseOffset(6, 3);
+        assertEquals(2, cqb.getPhaseCursor());
+    }
 }
