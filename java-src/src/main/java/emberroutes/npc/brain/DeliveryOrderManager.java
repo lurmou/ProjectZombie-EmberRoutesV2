@@ -14,7 +14,7 @@ import java.util.Map;
 /**
  * 机械动力式提货配送申请单管理器（纯内存瞬态订单队列，支撑 M3-③ AE2 提货终端与测试入口）：
  * <ul>
- *   <li>跟踪 {@code PENDING -> ASSIGNED -> COMPLETED / FALLBACK_PICKUP_OUT / CANCELLED} 状态机；</li>
+ *   <li>跟踪 {@code PENDING -> ASSIGNED -> COMPLETED / FALLBACK_PICKUP_OUT / CANCELLED} 状态机，终态为吸收态、迟到结算不得翻转或复活；</li>
  *   <li>若玩家离开据点外扩 15 格、遇丧尸威胁或背包负重满载，动态降级转存据点 {@code PICKUP_OUT} 提货箱并加 60s 保护窗。</li>
  * </ul>
  */
@@ -136,7 +136,7 @@ public final class DeliveryOrderManager {
         if (order == null) {
             return false;
         }
-        if (order.status == OrderStatus.COMPLETED || order.status == OrderStatus.FALLBACK_PICKUP_OUT) {
+        if (isTerminal(order.status)) {
             return false;
         }
         order.status = OrderStatus.CANCELLED;
@@ -186,7 +186,7 @@ public final class DeliveryOrderManager {
 
     public static synchronized void markCompleted(String orderId) {
         DeliveryOrder o = getOrder(orderId);
-        if (o != null && o.status != OrderStatus.CANCELLED) {
+        if (o != null && !isTerminal(o.status)) {
             o.status = OrderStatus.COMPLETED;
             pruneTerminalOrders(o.settlementId);
         }
@@ -194,7 +194,7 @@ public final class DeliveryOrderManager {
 
     public static synchronized void markFallbackPickupOut(String orderId) {
         DeliveryOrder o = getOrder(orderId);
-        if (o != null && o.status != OrderStatus.CANCELLED) {
+        if (o != null && !isTerminal(o.status)) {
             o.status = OrderStatus.FALLBACK_PICKUP_OUT;
             pruneTerminalOrders(o.settlementId);
         }
@@ -212,7 +212,7 @@ public final class DeliveryOrderManager {
     public static synchronized void recordDeliveredBatch(
             String orderId, String npcId, int deliveredBatchCount, boolean fallbackPickupOut) {
         DeliveryOrder o = getOrder(orderId);
-        if (o == null || o.status == OrderStatus.CANCELLED) {
+        if (o == null || isTerminal(o.status)) {
             return;
         }
         applyDeliveredDelta(o, deliveredBatchCount);
@@ -262,7 +262,7 @@ public final class DeliveryOrderManager {
     }
 
     private static void applyDeliveredDelta(DeliveryOrder order, int delta) {
-        if (order == null || order.status == OrderStatus.CANCELLED || delta <= 0) {
+        if (order == null || isTerminal(order.status) || delta <= 0) {
             return;
         }
         order.deliveredCount = Math.min(order.requestedCount, order.deliveredCount + delta);
