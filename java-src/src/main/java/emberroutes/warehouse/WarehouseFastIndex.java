@@ -137,10 +137,25 @@ public final class WarehouseFastIndex {
     // ==================== 1. 可扩展物品分类规则链 ====================
 
     public static void registerCategoryOverride(String key, String categoryNode) {
-        if (key == null || key.isEmpty() || categoryNode == null || categoryNode.isEmpty()) {
+        if (key == null || categoryNode == null) {
             return;
         }
-        CUSTOM_CATEGORY_OVERRIDES.put(key.trim().toLowerCase(Locale.ROOT), categoryNode.trim());
+        // Normalize at the registration boundary, the same way lookups and
+        // consumers compare: keys are matched lowercased (fullType or
+        // "tag:<tag>"), and category nodes are compared against lowercase
+        // literals ("tools", "weapons.", preset groups). Storing the node
+        // verbatim made "Weapons.Guns" invisible to those consumers, and a
+        // whitespace-only node was stored as "" and returned as the item's
+        // category. Blank key/node after trimming registers nothing.
+        String normKey = key.trim().toLowerCase(Locale.ROOT);
+        if (normKey.startsWith("tag:")) {
+            normKey = "tag:" + normKey.substring(4).trim();
+        }
+        String normNode = categoryNode.trim().toLowerCase(Locale.ROOT);
+        if (normKey.isEmpty() || normKey.equals("tag:") || normNode.isEmpty()) {
+            return;
+        }
+        CUSTOM_CATEGORY_OVERRIDES.put(normKey, normNode);
         CATEGORY_CACHE.clear();
     }
 
