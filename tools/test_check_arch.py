@@ -20,6 +20,7 @@ from check_arch import (
     member_refs,
     scan_lua,
     strip_java_comments_and_strings,
+    unknown_module_keys,
 )
 
 
@@ -177,6 +178,49 @@ class JavaMethodFormsTest(unittest.TestCase):
             "// public static void foo() {}",
         ]:
             self.assertEqual(self.methods(decl), set(), decl)
+
+
+class ModuleLifecycleKeyTest(unittest.TestCase):
+    def unknown(self, src):
+        clean, _, literals = lua(src)
+        return unknown_module_keys(clean, literals)
+
+    def test_misspelled_hook_every_form(self):
+        for src in [
+            'Kernel.registerModule({ id = "s", onInitModData = function() end })',
+            'Kernel.registerModule({ id = "s", ["onInitModData"] = function() end })',
+            'Kernel.registerModule({ id = "s", ["onInit" .. "ModData"] = f })',
+            'Kernel["registerModule"]({ id = "s", onInitModData = f })',
+            'local K = Kernel\nK.registerModule({ id = "s", onWorldRedy = f })',
+            'Kernel.registerModule({ id = "s"; onTeardwon = f })',
+        ]:
+            self.assertEqual(len(self.unknown(src)), 1, src)
+
+    def test_healthy_forms(self):
+        for src in [
+            # Every key Kernel actually dispatches.
+            'Kernel.registerModule({ id = "s", onModDataReady = f,'
+            " onWorldReady = f, onPlayerCreated = f, onTickPaused = f,"
+            " onTeardown = f, tick = t, ticks = ts })",
+            # Nested tick spec keys are not module keys.
+            'Kernel.registerModule({ id = "s",'
+            ' tick = { stage = "MACRO_WORLD", fn = f } })',
+            # Assignments and tables inside hook bodies are not keys.
+            'Kernel.registerModule({ id = "s", onWorldReady = function(scope)'
+            " local x = 1, y = 2"
+            " if x then y = { onInitModData = 1 } end"
+            " for i = 1, 2 do x = i end"
+            " while x do x = nil end"
+            " repeat x = 1 until x"
+            " do local z = 3 end"
+            " end })",
+            # Another registry with its own schema is not Kernel's.
+            'Theme.registerModule({ id = "er.x", labelKey = "k", label = "X" })',
+            # Comment/string mentions are not registrations.
+            '-- Kernel.registerModule({ onInitModData = f })',
+            'local s = "Kernel.registerModule({ onInitModData = f })"',
+        ]:
+            self.assertEqual(self.unknown(src), [], src)
 
 
 if __name__ == "__main__":
