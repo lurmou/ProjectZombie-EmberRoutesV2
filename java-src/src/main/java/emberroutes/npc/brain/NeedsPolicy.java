@@ -1,5 +1,7 @@
 package emberroutes.npc.brain;
 
+import java.util.function.BooleanSupplier;
+
 /**
  * 纯 Java 生理需求与工作/空闲双阈值滞回策略（零引擎依赖，支持脱机 JUnit 严密单测）：
  * <ul>
@@ -85,5 +87,29 @@ public final class NeedsPolicy {
             return UrgentNeed.SLEEP;
         }
         return UrgentNeed.NONE;
+    }
+
+    /**
+     * 战间自理的吃/喝仲裁（空闲阈值、无滞回）：缺消耗品的需求不遮蔽次优需求。
+     * 只查询当前选中需求的可用性，未选中项不触发背包扫描；每项至多查询一次。
+     */
+    public static UrgentNeed evaluateFieldEatDrinkNeed(
+            float hunger,
+            float thirst,
+            BooleanSupplier foodAvailable,
+            BooleanSupplier waterAvailable) {
+        boolean food = true;
+        boolean water = true;
+        while (true) {
+            UrgentNeed need = evaluateUrgentNeed(
+                    hunger, thirst, 0.0F, false, false, UrgentNeed.NONE, true, food, water);
+            if (need == UrgentNeed.EAT && !foodAvailable.getAsBoolean()) {
+                food = false;
+            } else if (need == UrgentNeed.DRINK && !waterAvailable.getAsBoolean()) {
+                water = false;
+            } else {
+                return need;
+            }
+        }
     }
 }
