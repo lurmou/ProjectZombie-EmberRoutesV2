@@ -228,6 +228,104 @@ def disable_menu_write(clean: str, literals: list[str]) -> bool:
     return False
 
 
+MODULE_DEF_KEYS = frozenset(
+    {
+        "id",
+        "onModDataReady",
+        "onWorldReady",
+        "onPlayerCreated",
+        "onTickPaused",
+        "onTeardown",
+        "tick",
+        "ticks",
+    }
+)
+_LUA_TOKEN_RE = re.compile(
+    r'"\d+"|[A-Za-z_]\w*|\.\.|==|~=|<=|>=|::|[{}()\[\],;=<>+\-*/%^#.:]'
+)
+
+
+def unknown_module_keys(clean: str, literals: list[str]) -> list[str]:
+    """Top-level keys of Kernel.registerModule({...}) that Kernel never reads.
+
+    Module defs are plain Lua tables: a misspelled lifecycle key
+    (onInitModData for onModDataReady) is stored and silently never
+    dispatched -- no error at registration or at the event. Only the
+    Kernel receiver counts (Theme.registerModule has its own schema),
+    in dot/bracket/concatenated/alias forms. Keys are read at the def
+    table's top level only: nested tick={stage=..., fn=...} keys and
+    assignments inside hook bodies are not module keys. Dynamic keys
+    (variables, calls) are not tracked, matching the other rules.
+    """
+    starts: list[int] = []  # index just past the def table's opening brace
+    for base in ["Kernel", *_aliases(clean, "Kernel")]:
+        name = re.escape(base)
+        for m in re.finditer(rf"\b{name}\s*[.:]\s*registerModule\s*\(\s*\{{", clean):
+            starts.append(m.end())
+        for m in re.finditer(
+            rf"\b{name}\s*\[\s*({LITERAL_CHAIN})\s*\]\s*\(\s*\{{", clean
+        ):
+            if _chain_value(m.group(1), literals) == "registerModule":
+                starts.append(m.end())
+
+    unknown: list[str] = []
+    for start in starts:
+        brace_depth = 1
+        block_depth = 0
+        pending_loop_do = 0
+        prev = "{"
+        tokens = list(_LUA_TOKEN_RE.finditer(clean, start))
+        i = 0
+        while i < len(tokens) and brace_depth > 0:
+            tok = tokens[i].group(0)
+            at_top = brace_depth == 1 and block_depth == 0
+            if at_top and prev in ("{", ",", ";"):
+                key = None
+                consumed = 0
+                if re.fullmatch(r"[A-Za-z_]\w*", tok) and i + 1 < len(tokens) \
+                        and tokens[i + 1].group(0) == "=":
+                    key, consumed = tok, 1
+                elif tok == "[":
+                    chain = []
+                    j = i + 1
+                    while j < len(tokens) and (
+                        re.fullmatch(r'"\d+"', tokens[j].group(0))
+                        or tokens[j].group(0) == ".."
+                    ):
+                        chain.append(tokens[j].group(0))
+                        j += 1
+                    if chain and j + 1 < len(tokens) \
+                            and tokens[j].group(0) == "]" \
+                            and tokens[j + 1].group(0) == "=":
+                        key = _chain_value(" ".join(chain), literals)
+                        consumed = j - i + 1
+                if key is not None:
+                    if key not in MODULE_DEF_KEYS and key not in unknown:
+                        unknown.append(key)
+                    prev = "="
+                    i += consumed + 1
+                    continue
+            if tok == "{":
+                brace_depth += 1
+            elif tok == "}":
+                brace_depth -= 1
+            elif tok in ("function", "if", "repeat"):
+                block_depth += 1
+            elif tok in ("for", "while"):
+                block_depth += 1
+                pending_loop_do += 1
+            elif tok == "do":
+                if pending_loop_do > 0:
+                    pending_loop_do -= 1
+                else:
+                    block_depth += 1
+            elif tok in ("end", "until"):
+                block_depth = max(0, block_depth - 1)
+            prev = tok
+            i += 1
+    return unknown
+
+
 def compat_leak(clean: str, literals: list[str]) -> bool:
     """getActivatedMods as a whole identifier or bracket key; a longer
     identifier merely containing the substring is not a call."""
@@ -413,6 +511,13 @@ def check_lua_boundaries(bridge_methods: set[str]) -> list[str]:
                 errors.append(
                     f"[raw-global-reset] {rel} must not call EmberRoutesJava.reset(); use domain-scoped reset*()"
                 )
+
+        for key in unknown_module_keys(clean, literals):
+            errors.append(
+                f"[module-lifecycle] {rel} registers Kernel module key '{key}', "
+                f"which Kernel never dispatches (known keys: "
+                f"{', '.join(sorted(MODULE_DEF_KEYS))})"
+            )
 
         for name in sorted(set(bridge_refs(clean, literals))):
             if name not in bridge_methods:

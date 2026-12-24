@@ -641,7 +641,7 @@ Kernel.exposeApi("squadService", SquadService)
 
 Kernel.registerModule({
     id = "squad-service",
-    onInitModData = function()
+    onModDataReady = function()
         state.store = nil
         ensureStore()
     end,
