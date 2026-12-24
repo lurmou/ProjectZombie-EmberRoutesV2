@@ -93,9 +93,54 @@ class VanillaActionTimingTest {
     }
 
     @Test
+    void nonFiniteInputsFallBackInsteadOfNaNSeconds() {
+        // 重量 NaN -> 调用方缺省 0.1kg；容量比 NaN -> 缺省 1.0（健康对照同值）
+        assertEquals((50.0 * 0.1) / 30.0,
+                VanillaActionTiming.computeInventoryTransferSeconds(
+                        Double.NaN, false, 1.0, false, false, false, false), EPS);
+        assertEquals((120.0 * 1.0 * 1.0) / 30.0,
+                VanillaActionTiming.computeInventoryTransferSeconds(
+                        1.0, true, Double.NaN, false, false, false, true), EPS);
+        // 正负无穷仍走原钳位（重量封顶 3.0 / 地板 0.05，容量比 [0.4, 1.0]）
+        assertEquals(150.0 / 30.0,
+                VanillaActionTiming.computeInventoryTransferSeconds(
+                        Double.POSITIVE_INFINITY, false, 1.0, false, false, false, false), EPS);
+        assertEquals((50.0 * 0.05) / 30.0,
+                VanillaActionTiming.computeInventoryTransferSeconds(
+                        Double.NEGATIVE_INFINITY, false, 1.0, false, false, false, false), EPS);
+        assertEquals((120.0 * 0.4) / 30.0,
+                VanillaActionTiming.computeInventoryTransferSeconds(
+                        1.0, true, Double.NEGATIVE_INFINITY, false, false, false, true), EPS);
+
+        // 进食/饮水：百分比或饥饿值 NaN -> 消耗量 0 -> 原版 460 刻分支，不再误落 1 轮
+        assertEquals(460.0 / 30.0,
+                VanillaActionTiming.computeEatFoodSeconds(
+                        -0.90, -0.90, 0.0, Double.NaN, false, false, 0, null), EPS);
+        assertEquals(460.0 / 30.0,
+                VanillaActionTiming.computeEatFoodSeconds(
+                        Double.NaN, Double.NaN, 0.0, 1.0, false, false, 0, null), EPS);
+        assertEquals(460.0 / 30.0,
+                VanillaActionTiming.computeEatFoodSeconds(
+                        0.0, 0.0, Double.NaN, 1.0, false, true, 0, "bottle"), EPS);
+        assertEquals(460.0 / 30.0,
+                VanillaActionTiming.computeDrinkFluidSeconds(Double.NaN, 0.5, "bottle"), EPS);
+        assertEquals(460.0 / 30.0,
+                VanillaActionTiming.computeDrinkFluidSeconds(-0.50, Double.NaN, "bottle"), EPS);
+        // 健康对照：大餐仍 3 轮、含饥饿流体仍 2 轮
+        assertEquals((232.0 * 3) / 30.0,
+                VanillaActionTiming.computeEatFoodSeconds(-0.90, -0.90, 0.0, 1.0, false, false, 0, null), EPS);
+        assertEquals((232.0 * 2) / 30.0,
+                VanillaActionTiming.computeDrinkFluidSeconds(-0.50, 0.8, "bottle"), EPS);
+    }
+
+    @Test
     void applyBandageMatchesDoctorPerkLevel() {
         assertEquals(120.0 / 30.0, VanillaActionTiming.computeApplyBandageSeconds(0), EPS);
         assertEquals(100.0 / 30.0, VanillaActionTiming.computeApplyBandageSeconds(5), EPS);
         assertEquals(80.0 / 30.0, VanillaActionTiming.computeApplyBandageSeconds(10), EPS);
+        // 30 级起触 1 刻下限；超大等级不因 lvl * 4 int 溢出算出天文耗时，负等级按 0
+        assertEquals(1.0 / 30.0, VanillaActionTiming.computeApplyBandageSeconds(30), EPS);
+        assertEquals(1.0 / 30.0, VanillaActionTiming.computeApplyBandageSeconds(Integer.MAX_VALUE), EPS);
+        assertEquals(120.0 / 30.0, VanillaActionTiming.computeApplyBandageSeconds(-5), EPS);
     }
 }

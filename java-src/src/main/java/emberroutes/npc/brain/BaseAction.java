@@ -92,8 +92,11 @@ public abstract class BaseAction extends zombie.characters.CharacterTimedActions
     }
 
     protected final void setDurationSimSec(double durationSimSec) {
-        double clamped = Math.max(0.05, durationSimSec);
-        this.maxTime = Math.max(1, (int) Math.round(clamped * ticksPerSimSec()));
+        // Math.max 对 NaN 传播不钳位：NaN 旧逻辑 maxTime 落到 1 刻瞬间完成；
+        // +Infinity 经 (int) Math.round(...) 截断为 -1，误入事件驱动模式。
+        double clamped = Double.isNaN(durationSimSec) ? 0.05 : Math.max(0.05, durationSimSec);
+        long ticks = Math.round(clamped * ticksPerSimSec());
+        this.maxTime = (int) Math.max(1L, Math.min((long) Integer.MAX_VALUE, ticks));
     }
 
     /** 启用原版事件驱动模式（{@code maxTime = -1}），交由 {@code OnAnimEvent} 或看门狗调用 {@code forceComplete()} 收口。 */

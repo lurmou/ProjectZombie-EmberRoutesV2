@@ -11,6 +11,16 @@ public final class VanillaActionTiming {
     private VanillaActionTiming() {}
 
     /**
+     * NaN 归一：{@code Math.max/min} 对 NaN 是传播而非钳位（任一参数为 NaN 结果即 NaN），
+     * 模组物品重量/容量比/饥饿值出现 NaN 时旧逻辑会算出 NaN 秒——转移动作的
+     * {@code elapsed >= itemDurations[i]} 永假、物品静默不转移。未知量按调用方
+     * 既有缺省口径回退（重量 0.1kg、容量比 1.0、消耗量 0），正负无穷仍走原钳位。
+     */
+    private static double nanTo(double value, double fallback) {
+        return Double.isNaN(value) ? fallback : value;
+    }
+
+    /**
      * 对齐 {@code ISInventoryTransferAction:new}（L789-L838）计算单件物品转移耗时（模拟秒）。
      */
     public static double computeInventoryTransferSeconds(
@@ -22,8 +32,8 @@ public final class VanillaActionTiming {
             boolean toFloor,
             boolean fromMainInv) {
         double baseTicks = isSelfBagPacking ? 120.0 : 50.0;
-        double capDelta = isSelfBagPacking ? Math.max(0.4, Math.min(1.0, destCapacityRatio)) : 1.0;
-        double w = Math.min(3.0, Math.max(0.05, actualWeight));
+        double capDelta = isSelfBagPacking ? Math.max(0.4, Math.min(1.0, nanTo(destCapacityRatio, 1.0))) : 1.0;
+        double w = Math.min(3.0, Math.max(0.05, nanTo(actualWeight, 0.1)));
         double ticks = baseTicks * w * capDelta;
 
         if (toFloor) {
@@ -50,10 +60,10 @@ public final class VanillaActionTiming {
             boolean isDrinkOption,
             int customEatTime,
             String eatType) {
-        double pct = Math.max(0.0, Math.min(1.0, percentage));
-        double consumed = isDrinkOption
+        double pct = Math.max(0.0, Math.min(1.0, nanTo(percentage, 0.0)));
+        double consumed = nanTo(isDrinkOption
                 ? Math.abs(thirstChange * pct * 100.0)
-                : Math.abs(baseHunger * pct * 100.0);
+                : Math.abs(baseHunger * pct * 100.0), 0.0);
         int loop = 1;
         if (isDrinkOption) {
             if (consumed >= 3.0) {
@@ -94,8 +104,8 @@ public final class VanillaActionTiming {
             double fluidHungerChange,
             double percentage,
             String eatType) {
-        double pct = Math.max(0.0, Math.min(1.0, percentage));
-        double consumed = Math.abs(fluidHungerChange * pct * 100.0);
+        double pct = Math.max(0.0, Math.min(1.0, nanTo(percentage, 0.0)));
+        double consumed = nanTo(Math.abs(fluidHungerChange * pct * 100.0), 0.0);
         int loop = 1;
         if (consumed >= 30.0) {
             loop = 2;
@@ -117,7 +127,8 @@ public final class VanillaActionTiming {
      * 对齐 {@code ISApplyBandage:getDuration()}（L161）计算包扎动作耗时（模拟秒）。
      */
     public static double computeApplyBandageSeconds(int doctorLevel) {
-        int lvl = Math.max(0, doctorLevel);
+        // 30 级起已触 1 刻下限；上钳同时防 lvl * 4 的 int 溢出把耗时算成天文数字。
+        int lvl = Math.max(0, Math.min(30, doctorLevel));
         double ticks = Math.max(1.0, 120.0 - lvl * 4.0);
         return ticks / TICKS_PER_SIM_SEC;
     }
