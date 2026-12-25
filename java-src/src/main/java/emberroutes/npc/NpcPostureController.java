@@ -161,6 +161,8 @@ public final class NpcPostureController {
     private int pendingFollowPlayerIndex;
     private int pendingFollowSlot;
     private IsoObject pendingTargetObj;
+    /** 排队移动在运动层真实预留的序号（0 = 无预留，如大脑内部排队）；覆盖/清除时须结算。 */
+    private long pendingMoveReservedSeq;
 
     public PostureState getState() {
         return state;
@@ -235,16 +237,24 @@ public final class NpcPostureController {
     }
 
     public void queueMoveAfterStandUp(IsoNPC npc, double x, double y, double z, boolean running) {
+        queueMoveAfterStandUp(npc, x, y, z, running, 0L);
+    }
+
+    public void queueMoveAfterStandUp(
+            IsoNPC npc, double x, double y, double z, boolean running, long reservedSeq) {
+        settlePendingQueuedMove(npc, "QUEUED_MOVE_SUPERSEDED");
         this.pendingKind = PendingKind.MOVE_TO;
         this.pendingMoveX = x;
         this.pendingMoveY = y;
         this.pendingMoveZ = z;
         this.pendingMoveRun = running;
         this.pendingTargetObj = null;
+        this.pendingMoveReservedSeq = reservedSeq;
         commandStandUp(npc, true);
     }
 
     public void queueFollowAfterStandUp(IsoNPC npc, int playerIndex, int slot) {
+        settlePendingQueuedMove(npc, "QUEUED_MOVE_SUPERSEDED_BY_FOLLOW");
         this.pendingKind = PendingKind.FOLLOW;
         this.pendingFollowPlayerIndex = playerIndex;
         this.pendingFollowSlot = slot;
@@ -252,7 +262,17 @@ public final class NpcPostureController {
         commandStandUp(npc, true);
     }
 
-    public void clearPendingContinuation() {
+    /** 排队移动被新意图覆盖/清除前结算其预留号，避免调用方回调永不触发。 */
+    public void settlePendingQueuedMove(IsoNPC npc, String reason) {
+        if (npc != null && pendingKind == PendingKind.MOVE_TO && pendingMoveReservedSeq > 0L) {
+            npc.getLocomotion().settleQueuedMoveSeq(pendingMoveReservedSeq, reason);
+        }
+        this.pendingMoveReservedSeq = 0L;
+    }
+
+    /** 清除排队续行并结算排队移动的预留号（点火路径内部转移不走此入口）。 */
+    public void clearPendingContinuation(IsoNPC npc, String reason) {
+        settlePendingQueuedMove(npc, reason);
         this.pendingKind = PendingKind.NONE;
         this.pendingTargetObj = null;
     }
@@ -269,13 +289,13 @@ public final class NpcPostureController {
                 || state == PostureState.EXITING_BED_TO_SIT;
         if (onBedPhase && targetObj != null && containsObject(collectGridObjects(clickedFurniture), targetObj)) {
             if (state == PostureState.EXITING_BED_TO_SIT) {
-                clearPendingContinuation();
+                clearPendingContinuation(npc, "QUEUED_MOVE_SUPERSEDED_BY_SIT");
                 this.standUpAfterSitBridge = false;
                 this.urgentAfterSitBridge = false;
                 return true;
             }
             if (sleepInSitState && bedSeatTile != null && bedSeatTile.getObjectIndex() != -1) {
-                clearPendingContinuation();
+                clearPendingContinuation(npc, "QUEUED_MOVE_SUPERSEDED_BY_SIT");
                 this.standUpAfterSitBridge = false;
                 this.urgentAfterSitBridge = false;
                 long now = System.currentTimeMillis();
@@ -292,6 +312,7 @@ public final class NpcPostureController {
             }
         }
         if (isBlockingLocomotion()) {
+            settlePendingQueuedMove(npc, "QUEUED_MOVE_SUPERSEDED_BY_SIT");
             this.pendingKind = PendingKind.SIT;
             this.pendingTargetObj = clickedFurniture;
             commandStandUp(npc, false);
@@ -404,7 +425,7 @@ public final class NpcPostureController {
                 String sideOnBedDir = EmberPostureMath.resolveOnBedSideFromSitDir(effectiveLieFacing, toBedFacing(sitDir));
                 if (sideOnBedDir != null && effectiveHeadObj != null && effectiveHeadObj.getObjectIndex() != -1
                         && !isBedSlotOccupied(npc, headObj, footObj, layout.originX, layout.originY, layout.bedZ, matchingSlot)) {
-                    clearPendingContinuation();
+                    clearPendingContinuation(npc, "QUEUED_MOVE_SUPERSEDED_BY_SLEEP");
                     clearSitBridgeTargets();
                     clearBedFallbackTargets();
                     this.standUpAfterSitBridge = false;
@@ -417,6 +438,7 @@ public final class NpcPostureController {
         }
 
         if (isBlockingLocomotion()) {
+            settlePendingQueuedMove(npc, "QUEUED_MOVE_SUPERSEDED_BY_SLEEP");
             this.pendingKind = PendingKind.SLEEP;
             this.pendingTargetObj = clickedBed;
             commandStandUp(npc, false);
@@ -1236,7 +1258,7 @@ public final class NpcPostureController {
         }
         TempPropHelper.cleanupAllTempProps(npc);
         if (clearPending) {
-            clearPendingContinuation();
+            clearPendingContinuation(npc, "QUEUED_MOVE_FORCE_RESET");
         }
         IsoObject heldObj = npc.getSitOnFurnitureObject();
         if (heldObj != null && heldObj.getObjectIndex() != -1) {
@@ -1280,9 +1302,13 @@ public final class NpcPostureController {
     private void executePendingContinuation(IsoNPC npc) {
         PendingKind kind = this.pendingKind;
         IsoObject nextObj = this.pendingTargetObj;
-        clearPendingContinuation();
+        long reservedSeq = this.pendingMoveReservedSeq;
+        this.pendingKind = PendingKind.NONE;
+        this.pendingTargetObj = null;
+        this.pendingMoveReservedSeq = 0L;
         switch (kind) {
-            case MOVE_TO -> npc.getLocomotion().moveTo(npc, pendingMoveX, pendingMoveY, pendingMoveZ, pendingMoveRun);
+            case MOVE_TO -> npc.getLocomotion().moveTo(
+                    npc, pendingMoveX, pendingMoveY, pendingMoveZ, pendingMoveRun, reservedSeq);
             case FOLLOW -> npc.getFollow().start(pendingFollowPlayerIndex, pendingFollowSlot);
             case SIT -> {
                 if (nextObj != null) {
