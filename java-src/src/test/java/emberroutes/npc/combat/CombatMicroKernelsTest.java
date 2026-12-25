@@ -232,4 +232,46 @@ class CombatMicroKernelsTest {
         cqb.applyMemberPhaseOffset(6, 3);
         assertEquals(2, cqb.getPhaseCursor());
     }
+
+    @Test
+    void virtualAimNormalizeTerminatesOnNonFiniteAndDtNanDoesNotPoisonYaw() {
+        // 非有限角没有余数：返回 NaN 而不是 while 逐圈减 2π 永不退出（旧逻辑主线程挂死）
+        assertTrue(Float.isNaN(NpcVirtualAim.normalizeRadians(Float.POSITIVE_INFINITY)));
+        assertTrue(Float.isNaN(NpcVirtualAim.normalizeRadians(Float.NEGATIVE_INFINITY)));
+        assertTrue(Float.isNaN(NpcVirtualAim.normalizeRadians(Float.NaN)));
+        assertTrue(Float.isNaN(NpcVirtualAim.shortestAngleDelta(Float.POSITIVE_INFINITY, 0.0F)));
+        assertTrue(Float.isNaN(NpcVirtualAim.shortestAngleDelta(0.0F, Float.NEGATIVE_INFINITY)));
+
+        // 大有限角一步归一到 [-π, π]；健康小角与整圈逐位/近似不变（健康对照）
+        float big = NpcVirtualAim.normalizeRadians(1.0E7F);
+        assertTrue(big >= -(float) Math.PI && big <= (float) Math.PI);
+        assertEquals(0.5F, NpcVirtualAim.normalizeRadians(0.5F), 0.0F);
+        assertEquals(-0.5F, NpcVirtualAim.normalizeRadians(-0.5F), 0.0F);
+        assertEquals(0.0F, NpcVirtualAim.normalizeRadians((float) (Math.PI * 2.0)), 1.0E-6F);
+        // 奇数 π 边界 ±π 为等价角，符号取决于 float 表示，只断言绝对值
+        assertEquals((float) Math.PI, Math.abs(NpcVirtualAim.normalizeRadians((float) (Math.PI * 3.0))), 1.0E-6F);
+        assertEquals((float) Math.PI, Math.abs(NpcVirtualAim.normalizeRadians((float) (-Math.PI * 3.0))), 1.0E-6F);
+
+        // dtSec=NaN 按下限 0.004 推进一小步，瞄向/误差保持有限，下一健康帧继续转（旧逻辑毒成 NaN 不自愈）
+        NpcVirtualAim nanDt = new NpcVirtualAim();
+        nanDt.aimAtTarget(0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 10.0F, 0.0F, 0.0F, 0.0F, 15.0F, Float.NaN);
+        assertTrue(Float.isFinite(nanDt.getAimYawRad()));
+        assertTrue(nanDt.getAimYawDeg() > 0.0F && nanDt.getAimYawDeg() < 2.0F);
+        assertTrue(Float.isFinite(nanDt.getErrorDegrees()));
+        float afterNan = nanDt.getAimYawDeg();
+        nanDt.aimAtTarget(0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 10.0F, 0.0F, 0.0F, 0.0F, 15.0F, 0.05F);
+        assertTrue(nanDt.getAimYawDeg() > afterNan);
+
+        // 目标与自身重合且身体朝向非有限：不挂死、不写 NaN，落有限瞄向
+        NpcVirtualAim infBody = new NpcVirtualAim();
+        infBody.aimAtTarget(
+                Float.POSITIVE_INFINITY, 5.0F, 5.0F, 0.0F, 5.0F, 5.0F, 0.0F, 0.0F, 0.0F, 15.0F, 0.05F);
+        assertTrue(Float.isFinite(infBody.getAimYawRad()));
+        assertTrue(Float.isFinite(infBody.getErrorDegrees()));
+
+        // 自身坐标非有限：整帧忽略，不激活、不产 NaN 世界坐标
+        NpcVirtualAim nanSelf = new NpcVirtualAim();
+        nanSelf.aimAtTarget(0.0F, Float.NaN, 0.0F, 0.0F, 10.0F, 0.0F, 0.0F, 0.0F, 0.0F, 15.0F, 0.05F);
+        assertFalse(nanSelf.isActive());
+    }
 }
