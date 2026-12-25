@@ -133,6 +133,11 @@ public final class EmberPostureMath {
 
     /** 标准三次平滑步进（[0, 1] 钳位），用于上下床动画期间的温和补位。 */
     public static float smoothstep01(float t) {
+        // Math.max/min 对 NaN 是传播不是钳位：NaN t 须显式归一为 0，
+        // 否则包络/抬升系数为 NaN 并写入动画权重。±Infinity 钳位语义不变。
+        if (Float.isNaN(t)) {
+            return 0.0F;
+        }
         float c = Math.max(0.0F, Math.min(1.0F, t));
         return c * c * (3.0F - 2.0F * c);
     }
@@ -142,6 +147,14 @@ public final class EmberPostureMath {
      * 只要 {@code nextU -> 1.0F}，最终位置仍严格收敛至 {@code target}，避免终帧突变。
      */
     public static float computeSmoothBlendStep(float current, float target, float prevU, float nextU) {
+        // NaN 进度会算出 NaN 位置步并写回实体坐标（之后每帧仍为 NaN、永不自愈）：
+        // 进度未知时保持当前位置；当前位置已非有限时直接落到有限目标。
+        if (!Float.isFinite(current)) {
+            return target;
+        }
+        if (!Float.isFinite(target) || Float.isNaN(prevU) || Float.isNaN(nextU)) {
+            return current;
+        }
         float p = Math.max(0.0F, Math.min(1.0F, prevU));
         float n = Math.max(0.0F, Math.min(1.0F, nextU));
         if (n >= 0.9999F) {
@@ -176,6 +189,9 @@ public final class EmberPostureMath {
             boolean entering, boolean fullyOnBed, boolean leaving, float trackFraction) {
         if (fullyOnBed) {
             return 1.0F;
+        }
+        if (Float.isNaN(trackFraction)) {
+            return 0.0F;
         }
         if (entering) {
             return smoothstep01((trackFraction - 0.20F) / 0.30F);
@@ -405,7 +421,8 @@ public final class EmberPostureMath {
      * </ul>
      */
     public static float computeGlanceEnvelope(double elapsedSec) {
-        if (elapsedSec <= 0.0 || elapsedSec >= GLANCE_TOTAL_DURATION_SEC) {
+        if (!Double.isFinite(elapsedSec)
+                || elapsedSec <= 0.0 || elapsedSec >= GLANCE_TOTAL_DURATION_SEC) {
             return 0.0F;
         }
         if (elapsedSec < GLANCE_RAISE_DURATION_SEC) {
@@ -432,11 +449,13 @@ public final class EmberPostureMath {
             float forwardX, float forwardY,
             float playerX, float playerY, int playerLevel,
             float minDist, float maxDist, float minDot) {
-        if (npcLevel != playerLevel) {
+        // NaN 阈值会让距离/点积比较全假而整段放行（100 格外也触发注视），按不满足处理。
+        if (npcLevel != playerLevel
+                || Float.isNaN(minDist) || Float.isNaN(maxDist) || Float.isNaN(minDot)) {
             return Float.NaN;
         }
         float fLen = (float) Math.hypot(forwardX, forwardY);
-        if (fLen < 1.0E-5F) {
+        if (!Float.isFinite(fLen) || fLen < 1.0E-5F) {
             return Float.NaN;
         }
         float fx = forwardX / fLen;
@@ -466,7 +485,11 @@ public final class EmberPostureMath {
      * 将带符号水平偏角映射为 {@code LookAround} 的 {@code lookHorizontal} 标量 {@code [-1.0, 1.0]}。
      */
     public static float computeGlanceNormalizedHorizontal(float signedAngleRad, float maxAngleRad) {
-        float denom = Math.max(0.20F, maxAngleRad > 0.0F ? maxAngleRad : 0.348F);
+        if (Float.isNaN(signedAngleRad)) {
+            return 0.0F;
+        }
+        float denom = Math.max(
+                0.20F, (Float.isFinite(maxAngleRad) && maxAngleRad > 0.0F) ? maxAngleRad : 0.348F);
         float raw = Math.max(-1.0F, Math.min(1.0F, signedAngleRad / denom));
         if (Math.abs(raw) < 0.22F && Math.abs(signedAngleRad) > 0.02F) {
             raw = Math.copySign(0.22F, signedAngleRad);
@@ -497,8 +520,11 @@ public final class EmberPostureMath {
         if (!Float.isFinite(rawLen) || rawLen <= 1.0E-5F) {
             return new float[]{0.0F, 0.0F};
         }
+        float mult = Float.isNaN(gameTimeMultiplier)
+                ? 1.0F
+                : Math.max(0.1F, gameTimeMultiplier);
         float step = stopping
-                ? Math.min(dist, PRECISION_STOP_CREEP_BASE * Math.max(0.1F, gameTimeMultiplier))
+                ? Math.min(dist, PRECISION_STOP_CREEP_BASE * mult)
                 : Math.min(rawLen, dist);
         return new float[]{(dx / dist) * step, (dy / dist) * step};
     }

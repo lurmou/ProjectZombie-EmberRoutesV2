@@ -69,7 +69,7 @@ public final class AttentionSelector {
         if (slot == null) {
             return;
         }
-        double safeDt = Math.max(0.0, dtSim);
+        double safeDt = Double.isNaN(dtSim) ? 0.0 : Math.max(0.0, dtSim);
         if (currentlyVisible && !Float.isNaN(signedAngleRad)) {
             slot.visible = true;
             slot.x = targetX;
@@ -101,7 +101,12 @@ public final class AttentionSelector {
             slot.continuousAbsenceSec = 0.0;
             return;
         }
-        slot.continuousAbsenceSec += Math.max(0.0, dtSim);
+        // NaN dt 会把累加器毒化为 NaN：之后每帧 += 有限 dt 仍为 NaN、>= 重武装阈值永假，
+        // 习惯化永不解除。入口归一 NaN dt 为 0，并自愈已被毒化的累加器。
+        if (Double.isNaN(slot.continuousAbsenceSec) || slot.continuousAbsenceSec < 0.0) {
+            slot.continuousAbsenceSec = 0.0;
+        }
+        slot.continuousAbsenceSec += Double.isNaN(dtSim) ? 0.0 : Math.max(0.0, dtSim);
         if (slot.continuousAbsenceSec >= rearmAbsenceSec) {
             slot.habituated = false;
             slot.continuousAbsenceSec = 0.0;
@@ -148,8 +153,13 @@ public final class AttentionSelector {
      */
     public static float computeThreePhaseEnvelope(
             double elapsedSec, double raiseSec, double holdSec, double returnSec) {
+        // 非有限时长按 0 处理、NaN elapsed 按未开始处理：否则 total/elapsed 比较全假，
+        // 落入 return 段算出 NaN 包络并写进头部混合权重。
+        raiseSec = sanitizePhaseSec(raiseSec);
+        holdSec = sanitizePhaseSec(holdSec);
+        returnSec = sanitizePhaseSec(returnSec);
         double total = raiseSec + holdSec + returnSec;
-        if (total <= 0.0 || elapsedSec <= 0.0 || elapsedSec >= total) {
+        if (total <= 0.0 || Double.isNaN(elapsedSec) || elapsedSec <= 0.0 || elapsedSec >= total) {
             return 0.0F;
         }
         if (raiseSec > 0.0 && elapsedSec < raiseSec) {
@@ -169,10 +179,19 @@ public final class AttentionSelector {
      * 帧率无关指数平滑系数（用于 {@code SOFT_TRACK} 柔和转头与离场回正）。
      */
     public static float computeSmoothAlpha(double dtSec, float speedPerSec) {
+        // NaN dt/speed 经 Math.max/min 钳位仍为 NaN，alpha=NaN 会毒化调用方的
+        // appliedHorizontal（之后每帧 lerp 仍为 NaN、头部权重永不回正）。
+        if (Double.isNaN(dtSec) || Float.isNaN(speedPerSec)) {
+            return 0.0F;
+        }
         double dt = Math.max(0.0, Math.min(0.25, dtSec));
         if (dt <= 0.0 || speedPerSec <= 0.0F) {
             return 0.0F;
         }
         return (float) (1.0 - Math.exp(-speedPerSec * dt));
+    }
+
+    private static double sanitizePhaseSec(double sec) {
+        return Double.isFinite(sec) ? Math.max(0.0, sec) : 0.0;
     }
 }

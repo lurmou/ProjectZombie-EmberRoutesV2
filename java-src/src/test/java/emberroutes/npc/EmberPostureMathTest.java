@@ -260,6 +260,48 @@ class EmberPostureMathTest {
         assertEquals(-1, EmberPostureMath.matchNearestPrecisionCandidate(6442.60F, 5563.98F, xs, ys, 0, 2.25F));
     }
 
+    @Test
+    void nanInputsDoNotPoisonGazeBlendOrPrecisionMath() {
+        // smoothstep / 包络 / 抬升：NaN 回退 0，±Infinity 与健康形态不变
+        assertEquals(0.0F, EmberPostureMath.smoothstep01(Float.NaN), 1e-6F);
+        assertEquals(1.0F, EmberPostureMath.smoothstep01(Float.POSITIVE_INFINITY), 1e-6F);
+        assertEquals(0.0F, EmberPostureMath.smoothstep01(Float.NEGATIVE_INFINITY), 1e-6F);
+        assertEquals(0.0F, EmberPostureMath.computeGlanceEnvelope(Double.NaN), 1e-6F);
+        assertEquals(1.0F, EmberPostureMath.computeGlanceEnvelope(0.75), 1e-6F);
+        assertEquals(0.0F, EmberPostureMath.computeBedElevationLerp(true, false, false, Float.NaN), 1e-6F);
+        assertEquals(0.0F, EmberPostureMath.computeBedElevationLerp(false, false, true, Float.NaN), 1e-6F);
+        assertEquals(0.150F, EmberPostureMath.computeSitAdapterLiftZ(0.150F, 0.113F, Float.NaN), 1e-6F);
+
+        // 混合步：NaN 进度保持当前位置，已毒化位置落到有限目标，健康收敛不变
+        assertEquals(42.25F, EmberPostureMath.computeSmoothBlendStep(42.25F, 50.0F, Float.NaN, 0.5F), 1e-6F);
+        assertEquals(42.25F, EmberPostureMath.computeSmoothBlendStep(42.25F, 50.0F, 0.2F, Float.NaN), 1e-6F);
+        assertEquals(42.25F, EmberPostureMath.computeSmoothBlendStep(42.25F, Float.NaN, 0.2F, 0.6F), 1e-6F);
+        assertEquals(50.0F, EmberPostureMath.computeSmoothBlendStep(Float.NaN, 50.0F, 0.2F, 0.6F), 1e-6F);
+        assertEquals(46.125F, EmberPostureMath.computeSmoothBlendStep(42.25F, 50.0F, 0.2F, 0.6F), 1e-5F);
+
+        // 视野锥：NaN 阈值/朝向整段不满足，健康形态不变
+        assertTrue(Float.isNaN(EmberPostureMath.computeGlanceSignedAngleIfInFrontCone(
+                10.0F, 10.0F, 0, 0.0F, 1.0F, 10.0F, 110.0F, 0,
+                0.35F, Float.NaN, 0.25F)));
+        assertTrue(Float.isNaN(EmberPostureMath.computeGlanceSignedAngleIfInFrontCone(
+                10.0F, 10.0F, 0, Float.POSITIVE_INFINITY, 0.0F, 11.0F, 10.0F, 0,
+                0.35F, 4.5F, 0.25F)));
+        assertFalse(Float.isNaN(EmberPostureMath.computeGlanceSignedAngleIfInFrontCone(
+                10.0F, 10.0F, 0, 0.0F, 1.0F, 10.0F, 12.0F, 0,
+                0.35F, 4.5F, 0.25F)));
+
+        // 归一化偏角与停步微调：NaN 回退中性值，健康形态不变
+        assertEquals(0.0F, EmberPostureMath.computeGlanceNormalizedHorizontal(Float.NaN, 0.348F), 1e-6F);
+        assertEquals(
+                EmberPostureMath.computeGlanceNormalizedHorizontal(0.10F, 0.348F),
+                EmberPostureMath.computeGlanceNormalizedHorizontal(0.10F, Float.POSITIVE_INFINITY),
+                1e-6F);
+        float[] creepNanMult = EmberPostureMath.computePrecisionRootMotion(
+                10.0F, 20.0F, 10.04F, 20.0F, 0.02F, 0.0F, true, Float.NaN);
+        assertEquals(EmberPostureMath.PRECISION_STOP_CREEP_BASE, creepNanMult[0], 1e-6F);
+        assertEquals(0.0F, creepNanMult[1], 1e-6F);
+    }
+
     private static List<BedSlot> verifyBedAllApproaches(
             BedFacing facing, int w, int h, int originX, int originY,
             int expectedSlots, int expectedSlot0Hx, int expectedSlot0Hy, int expectedSlot0Fx, int expectedSlot0Fy) {
