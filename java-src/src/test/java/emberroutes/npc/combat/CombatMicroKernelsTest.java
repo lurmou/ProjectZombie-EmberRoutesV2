@@ -31,6 +31,66 @@ class CombatMicroKernelsTest {
     }
 
     @Test
+    void staggerPressureFailsClosedOnUnknownBudgetThreatOrTimer() {
+        int standingStaggered = CombatTargetState.FLAG_VALID
+                | CombatTargetState.FLAG_STANDING
+                | CombatTargetState.FLAG_STAGGERED;
+        int proneStaggered = CombatTargetState.FLAG_VALID
+                | CombatTargetState.FLAG_PRONE_OR_CRAWL
+                | CombatTargetState.FLAG_STAGGERED;
+        int standing = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_STANDING;
+
+        // 未知贴身成本预算无界，健康输入不变
+        assertEquals(Float.POSITIVE_INFINITY, StaggerPressure.computeCommitBudgetMs(Float.NaN));
+        assertEquals(600.0F, StaggerPressure.computeCommitBudgetMs(-50.0F), 0.1F);
+
+        // closeMove NaN：窗口已过期也不得因 NaN 比较为假而放行
+        assertEquals(
+                StaggerPressure.Decision.HOLD_KITE,
+                StaggerPressure.evaluate(1000L, 5000L, Float.NaN, 3000.0F, standingStaggered));
+        // closeMove 无穷：倒地目标同样不前压未知距离
+        assertEquals(
+                StaggerPressure.Decision.HOLD_KITE,
+                StaggerPressure.evaluate(
+                        1000L, 1400L, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, proneStaggered));
+        // 次级威胁 ETA 未知（NaN）不等于无威胁；无次级威胁的 +Infinity 健康形态仍可压进
+        assertEquals(
+                StaggerPressure.Decision.HOLD_KITE,
+                StaggerPressure.evaluate(1000L, 1100L, 100.0F, Float.NaN, standingStaggered));
+        assertEquals(
+                StaggerPressure.Decision.HOLD_KITE,
+                StaggerPressure.evaluate(0L, 1100L, 100.0F, Float.NaN, standing));
+        assertEquals(
+                StaggerPressure.Decision.COMMIT_PRESS,
+                StaggerPressure.evaluate(1000L, 1100L, 100.0F, Float.POSITIVE_INFINITY, standingStaggered));
+        // 硬直起始时刻在未来：站立目标剩余窗口未知不前压，倒地目标不受影响
+        assertEquals(
+                StaggerPressure.Decision.HOLD_KITE,
+                StaggerPressure.evaluate(9000L, 1000L, 100.0F, 3000.0F, standingStaggered));
+        assertEquals(
+                StaggerPressure.Decision.COMMIT_PRESS,
+                StaggerPressure.evaluate(9000L, 1000L, 100.0F, 3000.0F, proneStaggered));
+        // 引擎计时 NaN 按未知退回时间戳窗（窗口已过期 -> 不前压；窗口内 -> 健康压进）
+        assertEquals(
+                StaggerPressure.Decision.HOLD_KITE,
+                StaggerPressure.evaluateWithEngineTimer(
+                        Float.NaN, 1000L, 5000L, 100.0F, 3000.0F, standingStaggered));
+        assertEquals(
+                StaggerPressure.Decision.COMMIT_PRESS,
+                StaggerPressure.evaluateWithEngineTimer(
+                        Float.NaN, 1000L, 1100L, 100.0F, 3000.0F, standingStaggered));
+        // 引擎计时路径同样 fail-closed
+        assertEquals(
+                StaggerPressure.Decision.HOLD_KITE,
+                StaggerPressure.evaluateWithEngineTimer(
+                        1500.0F, 1000L, 1100L, Float.NaN, 3000.0F, standingStaggered));
+        assertEquals(
+                StaggerPressure.Decision.HOLD_KITE,
+                StaggerPressure.evaluateWithEngineTimer(
+                        1500.0F, 1000L, 1100L, 100.0F, Float.NaN, standingStaggered));
+    }
+
+    @Test
     void combatLocomotionSolverAppliesCooldownPushoutAndWallSlide() {
         EmberSquadDirector dir = new EmberSquadDirector();
         int standing = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_STANDING;
