@@ -789,7 +789,7 @@ public final class NpcManager {
             if (parsed == BrainMode.SETTLEMENT) {
                 // 切回据点自治时无条件解除小队跟随（防旧跟随句柄阻挡空闲/返回据点分支）
                 npc.getBrainContext().pendingDismissAfterExit = false;
-                npc.getPosture().clearPendingContinuation();
+                npc.getPosture().clearPendingContinuation(npc, "QUEUED_MOVE_CLEARED");
                 if (npc.getFollow().isEnabled()) {
                     npc.getFollow().stop(npc, false, "BRAIN_SETTLEMENT");
                 }
@@ -1037,9 +1037,10 @@ public final class NpcManager {
         }
         rec.liveNpc.getFollow().stop(rec.liveNpc, false, "MOVE_TO");
         if (rec.liveNpc.getPosture().isBlockingLocomotion()) {
+            rec.liveNpc.getPosture().settlePendingQueuedMove(rec.liveNpc, "QUEUED_MOVE_SUPERSEDED");
             collectSettledMoveEventLocked(rec);
-            long reservedSeq = Math.max(1L, rec.liveNpc.getLocomotion().getMoveSeq() + 1L);
-            rec.liveNpc.getPosture().queueMoveAfterStandUp(rec.liveNpc, x, y, z, running);
+            long reservedSeq = rec.liveNpc.getLocomotion().reserveQueuedMoveSeq();
+            rec.liveNpc.getPosture().queueMoveAfterStandUp(rec.liveNpc, x, y, z, running, reservedSeq);
             return reservedSeq;
         }
         if (rec.liveNpc.getPosture().isActive()) {
@@ -1054,7 +1055,7 @@ public final class NpcManager {
         NpcRecord rec = records.get(npcId);
         if (rec == null || rec.liveNpc == null) return false;
         rec.liveNpc.getFollow().stop(rec.liveNpc, false, "STOP");
-        rec.liveNpc.getPosture().clearPendingContinuation();
+        rec.liveNpc.getPosture().clearPendingContinuation(rec.liveNpc, "QUEUED_MOVE_CLEARED");
         if (rec.liveNpc.getPosture().isActive()) {
             rec.liveNpc.getPosture().commandStandUp(rec.liveNpc, true);
         }
@@ -1105,7 +1106,7 @@ public final class NpcManager {
         if (npc == null) {
             return false;
         }
-        npc.getPosture().clearPendingContinuation();
+        npc.getPosture().clearPendingContinuation(npc, "QUEUED_MOVE_CLEARED");
         return npc.getPosture().commandStandUp(npc, urgent);
     }
 
@@ -1166,7 +1167,7 @@ public final class NpcManager {
         int count = 0;
         for (NpcRecord rec : records.values()) {
             if (rec.phasedIn && !rec.deadRetired && rec.liveNpc != null && !rec.liveNpc.isDead()) {
-                rec.liveNpc.getPosture().clearPendingContinuation();
+                rec.liveNpc.getPosture().clearPendingContinuation(rec.liveNpc, "QUEUED_MOVE_CLEARED");
                 if (rec.liveNpc.getPosture().commandStandUp(rec.liveNpc, urgent)) {
                     count++;
                 }
@@ -1256,7 +1257,7 @@ public final class NpcManager {
     public static synchronized boolean stopFollow(String npcId) {
         NpcRecord rec = records.get(npcId);
         if (rec == null || rec.liveNpc == null) return false;
-        rec.liveNpc.getPosture().clearPendingContinuation();
+        rec.liveNpc.getPosture().clearPendingContinuation(rec.liveNpc, "QUEUED_MOVE_CLEARED");
         rec.liveNpc.getFollow().stop(rec.liveNpc, true, "USER_STOP");
         invalidateFollowSlotLockLocked();
         if (rec.brainMode == BrainMode.SQUAD) {

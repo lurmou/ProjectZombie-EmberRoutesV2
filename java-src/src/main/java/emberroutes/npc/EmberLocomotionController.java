@@ -177,6 +177,45 @@ public final class EmberLocomotionController {
         return resolvedPrecisionTag;
     }
 
+    /** 下一个移动序号：预留与真实下发共用同一递增口径，预留号不得与后续移动重号。 */
+    static long nextMoveSeq(long moveSeq) {
+        return moveSeq + 1L;
+    }
+
+    /** 排队移动点火时沿用预留号（仍是最新且未结算）；预留已被更新移动取代时改发新号。 */
+    static long adoptOrNextMoveSeq(long reservedSeq, long moveSeq, long settledSeq) {
+        return (reservedSeq > 0L && reservedSeq == moveSeq && reservedSeq > settledSeq)
+                ? reservedSeq : nextMoveSeq(moveSeq);
+    }
+
+    /** 排队移动被覆盖/清除时是否需要在此结算：仅当它仍是最新且未结算的序号。 */
+    static boolean shouldSettleQueuedMove(long reservedSeq, long moveSeq, long settledSeq) {
+        return reservedSeq > 0L && reservedSeq == moveSeq && reservedSeq > settledSeq;
+    }
+
+    /**
+     * 为「起身后点火」的排队移动真实预留序号：立即递增 {@code moveSeq} 并置 MOVING，
+     * 使排队期间的覆盖/清除/停止都能把该序号结算为终态事件，Lua 回调恰好触发一次。
+     * 旧实现只返回 {@code moveSeq + 1} 的影子号：排队被坐/睡/起身命令覆盖或清除时
+     * {@code settledSeq} 永不推进，回调永不触发；连续两次排队还会拿到同一个号。
+     */
+    public synchronized long reserveQueuedMoveSeq() {
+        moveSeq = nextMoveSeq(moveSeq);
+        status = Status.MOVING;
+        lastReason = "QUEUED_AFTER_STAND_UP";
+        return moveSeq;
+    }
+
+    /** 排队移动在点火前被覆盖/清除：把预留号结算为 INTERRUPTED（已被更新移动取代时无-op）。 */
+    public synchronized void settleQueuedMoveSeq(long reservedSeq, String reason) {
+        if (shouldSettleQueuedMove(reservedSeq, moveSeq, settledSeq)) {
+            status = Status.INTERRUPTED;
+            lastReason = reason != null ? reason : "QUEUED_MOVE_SUPERSEDED";
+            settledSeq = reservedSeq;
+            liveReasonTag = status.name();
+        }
+    }
+
     public boolean shouldIgnoreCollisionWithSquare(IsoGridSquare square) {
         return square != null && precisionMode && ignoreCollisionSquare != null && ignoreCollisionSquare == square;
     }
@@ -317,14 +356,21 @@ public final class EmberLocomotionController {
     }
 
     public long moveTo(IsoNPC npc, double rawX, double rawY, double rawZ, boolean running) {
+        return moveTo(npc, rawX, rawY, rawZ, running, 0L);
+    }
+
+    /** 排队移动点火入口：{@code reservedSeq} 仍有效时沿用预留号，与排队时返回给调用方的号一致。 */
+    public long moveTo(IsoNPC npc, double rawX, double rawY, double rawZ, boolean running, long reservedSeq) {
         if (npc == null || npc.isDead()) {
+            settleQueuedMoveSeq(reservedSeq, "QUEUED_MOVE_INVALID_NPC");
             return -1L;
         }
         clearPrecisionState(npc, true);
 
         final long seq;
         synchronized (this) {
-            seq = ++moveSeq;
+            seq = adoptOrNextMoveSeq(reservedSeq, moveSeq, settledSeq);
+            moveSeq = seq;
         }
 
         prepareExplicitTripVars(npc, running ? Gait.RUN : Gait.WALK, running);

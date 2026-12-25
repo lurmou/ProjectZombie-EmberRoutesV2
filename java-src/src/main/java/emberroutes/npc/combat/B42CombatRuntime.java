@@ -391,7 +391,7 @@ public final class B42CombatRuntime {
         }
         npc.getLocomotion().clearCombatMove(npc);
         npc.getLocomotion().stop(npc);
-        npc.getPosture().clearPendingContinuation();
+        npc.getPosture().clearPendingContinuation(npc, "QUEUED_MOVE_SUPERSEDED_BY_COMBAT");
         if (!npc.getCharacterActions().isEmpty()) {
             npc.StopAllActionQueue();
         }

@@ -45,7 +45,7 @@ public final class SquadBrainBuilder {
             ctx.requestFollow(ctx.followPlayerIndex, ctx.followSlot);
             scope.defer(() -> {
                 if (ctx.npc != null && !ctx.npc.isDead()) {
-                    ctx.npc.getPosture().clearPendingContinuation();
+                    ctx.npc.getPosture().clearPendingContinuation(ctx.npc, "QUEUED_MOVE_CLEARED");
                     ctx.npc.getFollow().stop(ctx.npc, false, "SQUAD_EXIT");
                 }
             });

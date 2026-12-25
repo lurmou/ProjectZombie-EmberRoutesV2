@@ -1103,7 +1103,7 @@ public final class LogisticsWorkDutyProvider implements WorkDutyProvider {
             st.activeTransfer = null;
         }
         if (ctx.npc != null && !ctx.npc.isDead()) {
-            ctx.npc.getPosture().clearPendingContinuation();
+            ctx.npc.getPosture().clearPendingContinuation(ctx.npc, "QUEUED_MOVE_CLEARED");
             ctx.npc.getLocomotion().stop(ctx.npc);
         }
         if (st.deliveryPlan != null) {

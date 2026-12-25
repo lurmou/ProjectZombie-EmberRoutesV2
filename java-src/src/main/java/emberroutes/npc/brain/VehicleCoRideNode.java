@@ -137,7 +137,7 @@ public final class VehicleCoRideNode extends StateNode {
             entrySeat = curSeat;
             setSubState(SubState.RIDING);
         } else if (npc.getPosture().isBlockingLocomotion() || npc.getPosture().isActive()) {
-            npc.getPosture().clearPendingContinuation();
+            npc.getPosture().clearPendingContinuation(npc, "QUEUED_MOVE_SUPERSEDED_BY_VEHICLE");
             npc.getPosture().commandStandUp(npc, true);
             setSubState(SubState.POSTURE_WAIT);
         } else {

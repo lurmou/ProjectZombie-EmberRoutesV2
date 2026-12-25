@@ -132,7 +132,7 @@ public final class SettlementBrainBuilder {
     private static void deferStopMove(BrainContext ctx, StateScope scope) {
         scope.defer(() -> {
             if (ctx.npc != null && !ctx.npc.isDead()) {
-                ctx.npc.getPosture().clearPendingContinuation();
+                ctx.npc.getPosture().clearPendingContinuation(ctx.npc, "QUEUED_MOVE_CLEARED");
                 ctx.npc.getLocomotion().stop(ctx.npc);
             }
         });
