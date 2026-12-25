@@ -166,4 +166,39 @@ class AttentionAndGazeTest {
         assertFalse(gaze.isSuppressed());
         assertEquals(PostureGazeProfile.NONE, gaze.getActiveProfile());
     }
+
+    @Test
+    void nanDtDoesNotPoisonAbsenceAccumulatorOrEnvelopeOrAlpha() {
+        StimulusSlot slot = new StimulusSlot(StimulusKind.PLAYER);
+        slot.habituated = true;
+        // 一帧 NaN dt 不得把离场累加器毒化为 NaN（否则之后有限 dt 也永不重武装）
+        AttentionSelector.advanceAbsence(slot, Double.NaN, NpcPerception.REARM_ABSENCE_SEC);
+        assertEquals(0.0, slot.continuousAbsenceSec, 1.0E-6);
+        assertTrue(slot.habituated);
+        AttentionSelector.advanceAbsence(slot, 2.0, NpcPerception.REARM_ABSENCE_SEC);
+        AttentionSelector.updateStimulusMemory(
+                slot, false, 0.0F, 0.0F, 0.0F, 0, Float.POSITIVE_INFINITY, Float.NaN,
+                10.0, Double.NaN, NpcPerception.REARM_ABSENCE_SEC);
+        assertEquals(2.0, slot.continuousAbsenceSec, 1.0E-6);
+        AttentionSelector.advanceAbsence(slot, 2.0, NpcPerception.REARM_ABSENCE_SEC);
+        assertFalse(slot.habituated);
+
+        // 已被毒化的累加器自愈
+        slot.habituated = true;
+        slot.continuousAbsenceSec = Double.NaN;
+        AttentionSelector.advanceAbsence(slot, 4.0, NpcPerception.REARM_ABSENCE_SEC);
+        assertFalse(slot.habituated);
+        assertEquals(0.0, slot.continuousAbsenceSec, 1.0E-6);
+
+        // 包络与平滑系数：NaN 输入回退 0，健康形态不变
+        assertEquals(0.0F, AttentionSelector.computeThreePhaseEnvelope(
+                Double.NaN, 0.60, 0.25, 0.70), 1.0E-6F);
+        assertEquals(0.0F, AttentionSelector.computeThreePhaseEnvelope(
+                0.30, Double.NaN, Double.NaN, Double.NaN), 1.0E-6F);
+        assertEquals(0.5F, AttentionSelector.computeThreePhaseEnvelope(
+                0.30, 0.60, 0.25, 0.70), 1.0E-3F);
+        assertEquals(0.0F, AttentionSelector.computeSmoothAlpha(Double.NaN, 6.0F), 1.0E-6F);
+        assertEquals(0.0F, AttentionSelector.computeSmoothAlpha(0.10, Float.NaN), 1.0E-6F);
+        assertTrue(AttentionSelector.computeSmoothAlpha(0.10, 6.0F) > 0.0F);
+    }
 }
