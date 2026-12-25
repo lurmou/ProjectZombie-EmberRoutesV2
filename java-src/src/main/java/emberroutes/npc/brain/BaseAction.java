@@ -1,5 +1,6 @@
 package emberroutes.npc.brain;
 
+import emberroutes.npc.BrainClockMath;
 import emberroutes.npc.IsoNPC;
 import java.util.List;
 import java.util.function.Predicate;
@@ -275,9 +276,9 @@ public abstract class BaseAction extends zombie.characters.CharacterTimedActions
         if (terminated || forceStop || forceComplete) {
             return;
         }
-        double dtSim = (GameTime.getInstance() != null)
-                ? Math.max(0.0, GameTime.getInstance().getTimeDelta())
-                : (1.0 / 60.0);
+        GameTime gt = GameTime.getInstance();
+        double dtSim = BrainClockMath.resolveActionDt(
+                gt != null, gt != null ? gt.getTimeDelta() : 0.0);
         onTick(ctx, dtSim);
     }
 
