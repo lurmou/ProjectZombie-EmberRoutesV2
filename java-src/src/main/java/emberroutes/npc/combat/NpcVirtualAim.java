@@ -164,7 +164,8 @@ public final class NpcVirtualAim {
             float maxRange,
             float dtSec,
             float explicitDegPerSec) {
-        if (!Float.isFinite(leadX) || !Float.isFinite(leadY) || !Float.isFinite(leadZ)) {
+        if (!Float.isFinite(leadX) || !Float.isFinite(leadY) || !Float.isFinite(leadZ)
+                || !Float.isFinite(selfX) || !Float.isFinite(selfY) || !Float.isFinite(selfZ)) {
             return;
         }
         this.desiredWorldX = leadX;
@@ -177,8 +178,13 @@ public final class NpcVirtualAim {
         float desiredYawRad = (horizDist > 1.0E-4F)
                 ? (float) Math.atan2(dy, dx)
                 : normalizeRadians(currentBodyYawRad);
+        if (!Float.isFinite(desiredYawRad)) {
+            // 目标与自身重合且身体朝向非有限时无方向可言：保持现有瞄向，
+            // 尚无瞄向则落 0，绝不把 NaN 写进 aimYawRad（写进去后每帧 delta 皆 NaN、永不自愈）。
+            desiredYawRad = (active && Float.isFinite(this.aimYawRad)) ? this.aimYawRad : 0.0F;
+        }
 
-        if (!active) {
+        if (!active || !Float.isFinite(this.aimYawRad)) {
             this.aimYawRad = Float.isFinite(currentBodyYawRad)
                     ? normalizeRadians(currentBodyYawRad)
                     : desiredYawRad;
@@ -195,7 +201,10 @@ public final class NpcVirtualAim {
             slewDegPerSec = MIN_SLEW_DEG_PER_SEC + (MAX_SLEW_DEG_PER_SEC - MIN_SLEW_DEG_PER_SEC) * t;
         }
 
-        float stepRad = (float) Math.toRadians(slewDegPerSec) * clamp(dtSec, 0.004F, 0.1F);
+        // dtSec=NaN 时 clamp 的 Math.max/min 传播 NaN，步长 NaN 会把 aimYawRad 毒成 NaN 且不自愈；
+        // 按既有下限口径（dt<=0 取 0.004）归一，+Infinity 仍由 clamp 钳到 0.1。
+        float safeDtSec = Float.isNaN(dtSec) ? 0.004F : clamp(dtSec, 0.004F, 0.1F);
+        float stepRad = (float) Math.toRadians(slewDegPerSec) * safeDtSec;
         if (Math.abs(delta) <= stepRad) {
             this.aimYawRad = desiredYawRad;
         } else {
@@ -224,15 +233,23 @@ public final class NpcVirtualAim {
         return Math.max(min, Math.min(max, val));
     }
 
+    /**
+     * 归一到 {@code [-π, π]}。非有限输入返回 NaN（无穷角没有余数，与
+     * {@code Math.IEEEremainder} 口径一致）：旧 while 逐圈减 2π 对 ±Infinity 永不退出
+     * （主线程挂死），对大有限角（如 1e7）也要上百万次迭代；改 double 取余一步到位，
+     * 健康小角逐位不变。
+     */
     public static float normalizeRadians(float rad) {
-        float r = rad;
-        while (r > Math.PI) {
-            r -= (float) (Math.PI * 2.0);
+        if (!Float.isFinite(rad)) {
+            return Float.NaN;
         }
-        while (r < -Math.PI) {
-            r += (float) (Math.PI * 2.0);
+        double r = rad % (Math.PI * 2.0);
+        if (r > Math.PI) {
+            r -= Math.PI * 2.0;
+        } else if (r < -Math.PI) {
+            r += Math.PI * 2.0;
         }
-        return r;
+        return (float) r;
     }
 
     public static float shortestAngleDelta(float fromRad, float toRad) {
