@@ -323,7 +323,8 @@ local function computeSimDelta()
         or nil
     if gt and gt.getGameWorldSecondsSinceLastUpdate then
         local dt = gt:getGameWorldSecondsSinceLastUpdate()
-        if type(dt) == "number" and dt > 0 then return dt end
+        -- +inf 也满足 dt > 0：一帧无穷步长会把 simTime 永久毒化为 inf，须显式排除
+        if type(dt) == "number" and dt > 0 and dt < math.huge then return dt end
     end
     return 1.0 / 60.0
 end
@@ -332,6 +333,8 @@ function Kernel.dispatchTick(numberTicks)
     if not worldBooted then return end
     frameCounter = (type(numberTicks) == "number") and numberTicks or (frameCounter + 1)
     local dtSim = computeSimDelta()
+    -- 存量自愈：simTime 已被毒化（nan/inf/负）时重置，避免全部模块计时永久失效
+    if simTime ~= simTime or simTime == math.huge or simTime < 0 then simTime = 0 end
     simTime = simTime + dtSim
 
     for sIdx = 1, 5 do

@@ -655,8 +655,9 @@ public final class NpcManager {
             return;
         }
         GameTime gt = GameTime.getInstance();
-        double stepDt = (gt != null && gt.getTimeDelta() > 0.0F) ? gt.getTimeDelta() : Math.max(0.0, dtSim);
-        brainSimTimeSec += stepDt;
+        double stepDt = BrainClockMath.resolveStepDt(
+                gt != null, gt != null ? gt.getTimeDelta() : 0.0, dtSim);
+        brainSimTimeSec = BrainClockMath.advanceSimTime(brainSimTimeSec, stepDt);
 
         List<NpcRecord> snapshot = new ArrayList<>(records.values());
         List<IsoNPC> activeNpcs = new ArrayList<>(snapshot.size());
