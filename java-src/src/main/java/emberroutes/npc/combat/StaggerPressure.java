@@ -26,7 +26,17 @@ public final class StaggerPressure {
     private StaggerPressure() {}
 
     public static float computeCommitBudgetMs(float closeMoveMs) {
+        // 未知贴身成本（NaN，如骨骼距离算出 NaN）按无界预算处理：Math.max 对 NaN 传播，
+        // 若原样带入比较，全部安全门都会因 NaN 比较为假而放行前压（fail-open）。
+        if (Float.isNaN(closeMoveMs)) {
+            return Float.POSITIVE_INFINITY;
+        }
         return Math.max(0.0F, closeMoveMs) * CLOSE_MOVE_WEIGHT + FIXED_PREPARE_MS + SWING_COMMIT_MS;
+    }
+
+    /** 预算无界或次级威胁 ETA 未知（NaN）时一律不前压：未知不等于安全。 */
+    private static boolean unknownBudgetOrThreat(float requiredMs, float nearestSecondaryEtaMs) {
+        return !Float.isFinite(requiredMs) || Float.isNaN(nearestSecondaryEtaMs);
     }
 
     /**
@@ -49,6 +59,9 @@ public final class StaggerPressure {
         }
         float commitMs = computeCommitBudgetMs(closeMoveMs);
         float requiredMs = commitMs + SAFETY_MARGIN_MS;
+        if (unknownBudgetOrThreat(requiredMs, nearestSecondaryEtaMs)) {
+            return Decision.HOLD_KITE;
+        }
 
         // 次级威胁即将合围贴脸，禁止贪刀前压
         if (Float.isFinite(nearestSecondaryEtaMs) && nearestSecondaryEtaMs <= requiredMs) {
@@ -64,6 +77,10 @@ public final class StaggerPressure {
             return nearestSecondaryEtaMs > requiredMs ? Decision.COMMIT_PRESS : Decision.HOLD_KITE;
         }
 
+        if (staggerStartMs > nowMs && CombatTargetState.isStanding(targetMask)) {
+            // 硬直起始时刻在未来：窗口尚未开始/时钟不一致，剩余窗口未知，站立目标不前压
+            return Decision.HOLD_KITE;
+        }
         if (staggerStartMs > 0L && nowMs >= staggerStartMs) {
             long elapsed = nowMs - staggerStartMs;
             float remainingWindowMs = Math.max(0.0F, (float) (STAGGER_WINDOW_MS - elapsed));
@@ -82,13 +99,16 @@ public final class StaggerPressure {
             float closeMoveMs,
             float nearestSecondaryEtaMs,
             int targetMask) {
-        if (remainingEngineStaggerMs < 0.0F) {
+        if (remainingEngineStaggerMs < 0.0F || Float.isNaN(remainingEngineStaggerMs)) {
             return evaluate(staggerStartMs, nowMs, closeMoveMs, nearestSecondaryEtaMs, targetMask);
         }
         if (!CombatTargetState.isValid(targetMask)) {
             return Decision.ABORT_THREAT;
         }
         float requiredMs = computeCommitBudgetMs(closeMoveMs) + SAFETY_MARGIN_MS;
+        if (unknownBudgetOrThreat(requiredMs, nearestSecondaryEtaMs)) {
+            return Decision.HOLD_KITE;
+        }
         if (Float.isFinite(nearestSecondaryEtaMs) && nearestSecondaryEtaMs <= requiredMs) {
             return Decision.HOLD_KITE;
         }
