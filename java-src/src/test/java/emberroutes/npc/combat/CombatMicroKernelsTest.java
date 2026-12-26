@@ -234,6 +234,41 @@ class CombatMicroKernelsTest {
     }
 
     @Test
+    void cqbUnknownInputsDoNotPoisonSweepState() {
+        // 健康对照：有限扇区与有限 dt 行为不变。
+        CqbController healthy = new CqbController();
+        healthy.setSectorYaws(new float[]{0.0F, 1.0F, 2.0F, -1.5F}, 4);
+        assertEquals(4, healthy.getPhaseCount());
+        healthy.stepSectorSweep(null, 0.0F, 0.0F, 0.0F, 0.0F, 8.0F, 0.90);
+        assertEquals(1, healthy.getPhaseCursor());
+
+        // 一次 NaN dt 不得毒化计时器：之后有限 dt 仍能轮转。
+        CqbController cqb = new CqbController();
+        cqb.setSectorYaws(new float[]{0.0F, 1.0F, 2.0F, -1.5F}, 4);
+        cqb.stepSectorSweep(null, 0.0F, 0.0F, 0.0F, 0.0F, Float.NaN, Double.NaN);
+        assertEquals(0, cqb.getPhaseCursor());
+        cqb.stepSectorSweep(null, 0.0F, 0.0F, 0.0F, 0.0F, 8.0F, 0.90);
+        assertEquals(1, cqb.getPhaseCursor());
+
+        // 非有限扇区角丢弃、count 超数组长度钳制、null 数组按空处理。
+        CqbController filtered = new CqbController();
+        filtered.setSectorYaws(
+                new float[]{0.0F, Float.NaN, Float.POSITIVE_INFINITY, 1.0F}, 99);
+        assertEquals(2, filtered.getPhaseCount());
+        assertEquals(0.0F, filtered.stepSectorSweep(null, 0.0F, 0.0F, 0.0F, 0.0F, 8.0F, 0.0), 0.001F);
+        filtered.setSectorYaws(null, 4);
+        assertEquals(0, filtered.getPhaseCount());
+
+        // 基准角非有限时十字扇区仍有限；findSimilarSector 钳制 count。
+        CqbController seeded = new CqbController();
+        float yaw = seeded.stepSectorSweep(
+                null, Float.NaN, 0.0F, 0.0F, 0.0F, 8.0F, 0.0);
+        assertTrue(Float.isFinite(yaw));
+        assertEquals(-1, CqbController.findSimilarSector(null, 4, 0.0F));
+        assertEquals(0, CqbController.findSimilarSector(new float[]{0.1F}, 99, 0.0F));
+    }
+
+    @Test
     void virtualAimNormalizeTerminatesOnNonFiniteAndDtNanDoesNotPoisonYaw() {
         // 非有限角没有余数：返回 NaN 而不是 while 逐圈减 2π 永不退出（旧逻辑主线程挂死）
         assertTrue(Float.isNaN(NpcVirtualAim.normalizeRadians(Float.POSITIVE_INFINITY)));
