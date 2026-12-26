@@ -24,6 +24,38 @@ public record MeleeWeaponMetrics(
     public static final float VANILLA_BARE_HANDS_MAX_RANGE = 1.10F;
     public static final float ARMED_MULTI_SHOVE_MAX_DIST = 1.00F;
 
+    /**
+     * 组件归一（紧凑构造器是全部构造路径的唯一入口）：武器脚本数值来自模组数据，
+     * {@code Math.max/min} 对 NaN 是传播而非钳位——提取侧只守了 maxRange 时，
+     * minRange/weaponLength/minAngle 的 NaN/无穷会直通，理想环与倒地站位半径
+     * 算出 NaN 后走位目标距离永假、NPC 僵在原地。非有限/非正量按既有缺省口径
+     * 回退（maxRange 徒手值、minRange 0、reliable 由 maxRange 推导、
+     * groundHeadReach 同 6 参构造推导、minAngleCos 0.65）；有限健康值逐字不变，
+     * minRange > maxRange 的退化形态保留（理想环自行塌缩到射程，见既有测试）。
+     */
+    public MeleeWeaponMetrics {
+        if (!Float.isFinite(maxRange) || maxRange <= 0.0F) {
+            maxRange = VANILLA_BARE_HANDS_MAX_RANGE;
+        }
+        if (!Float.isFinite(minRange) || minRange < 0.0F) {
+            minRange = 0.0F;
+        }
+        if (!Float.isFinite(reliableRange) || reliableRange <= 0.0F) {
+            reliableRange = CombatTargetState.reliableMeleeRange(maxRange);
+        }
+        if (!Float.isFinite(groundHeadReach) || groundHeadReach <= 0.0F) {
+            groundHeadReach = unarmed
+                    ? 0.30F
+                    : Math.max(0.65F, Math.min(1.45F, maxRange * 0.72F));
+        }
+        minAngleCos = Float.isFinite(minAngleCos)
+                ? Math.max(-1.0F, Math.min(1.0F, minAngleCos))
+                : 0.65F;
+        if (maxHitCount < 1) {
+            maxHitCount = 1;
+        }
+    }
+
     /** 6 参脱机测试便捷构造。 */
     public MeleeWeaponMetrics(
             float minRange,

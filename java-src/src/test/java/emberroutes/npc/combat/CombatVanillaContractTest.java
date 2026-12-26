@@ -69,6 +69,61 @@ class CombatVanillaContractTest {
     }
 
     @Test
+    void meleeWeaponMetricsNormalizeNonFiniteComponents() {
+        // Healthy values pass through unchanged.
+        MeleeWeaponMetrics healthy = new MeleeWeaponMetrics(
+                0.30F, 1.40F, 1.26F, 1.30F, 0.65F, 2, false, true, false);
+        assertEquals(0.30F, healthy.minRange(), 0.001F);
+        assertEquals(1.40F, healthy.maxRange(), 0.001F);
+        assertEquals(1.30F, healthy.groundHeadReach(), 0.001F);
+        assertEquals(0.65F, healthy.minAngleCos(), 0.001F);
+        assertEquals(2, healthy.maxHitCount());
+
+        // NaN minRange (Math.max in extraction propagates it) must not poison the ring.
+        MeleeWeaponMetrics nanMin = new MeleeWeaponMetrics(
+                Float.NaN, 1.40F, 1.26F, 1.30F, 0.65F, 1, false, false, false);
+        assertEquals(0.0F, nanMin.minRange(), 0.001F);
+        assertTrue(Float.isFinite(nanMin.idealRingMin()));
+        assertTrue(Float.isFinite(nanMin.idealRingMax()));
+        assertTrue(nanMin.idealRingMin() <= nanMin.idealRingMax());
+
+        // Infinite minRange / negative minRange fall back to 0.
+        assertEquals(0.0F, new MeleeWeaponMetrics(
+                Float.POSITIVE_INFINITY, 1.40F, 1.26F, 1.30F, 0.65F, 1, false, false, false)
+                .minRange(), 0.001F);
+        assertEquals(0.0F, new MeleeWeaponMetrics(
+                -0.50F, 1.40F, 1.26F, 1.30F, 0.65F, 1, false, false, false)
+                .minRange(), 0.001F);
+
+        // NaN / infinite groundHeadReach derives from maxRange like the 6-arg constructor.
+        MeleeWeaponMetrics nanGround = new MeleeWeaponMetrics(
+                0.30F, 1.40F, 1.26F, Float.NaN, 0.65F, 1, false, false, false);
+        assertEquals(1.008F, nanGround.groundHeadReach(), 0.001F);
+        assertTrue(Float.isFinite(nanGround.groundHeadStandRadius()));
+        assertTrue(Float.isFinite(nanGround.groundHeadSwingReach()));
+        assertTrue(Float.isFinite(new MeleeWeaponMetrics(
+                0.30F, 1.40F, 1.26F, Float.POSITIVE_INFINITY, 0.65F, 1, false, false, false)
+                .groundHeadSwingReach()));
+
+        // Non-finite maxRange / reliableRange fall back; cooldown ring stays finite.
+        MeleeWeaponMetrics nanMax = new MeleeWeaponMetrics(
+                0.0F, Float.NaN, Float.NaN, 0.30F, Float.NaN, 0, false, false, true);
+        assertEquals(MeleeWeaponMetrics.VANILLA_BARE_HANDS_MAX_RANGE, nanMax.maxRange(), 0.001F);
+        assertTrue(Float.isFinite(nanMax.reliableRange()) && nanMax.reliableRange() > 0.0F);
+        assertTrue(Float.isFinite(nanMax.cooldownRingMin(1)));
+        assertEquals(0.65F, nanMax.minAngleCos(), 0.001F);
+        assertEquals(1, nanMax.maxHitCount());
+
+        // minAngleCos is a cosine: finite out-of-range values clamp to [-1, 1].
+        assertEquals(1.0F, new MeleeWeaponMetrics(
+                0.30F, 1.40F, 1.26F, 1.30F, 2.0F, 1, false, false, false)
+                .minAngleCos(), 0.001F);
+        assertEquals(-1.0F, new MeleeWeaponMetrics(
+                0.30F, 1.40F, 1.26F, 1.30F, -2.0F, 1, false, false, false)
+                .minAngleCos(), 0.001F);
+    }
+
+    @Test
     void virtualAimProneOffsetAndVanillaPitchFormulaMatchBallisticsController() {
         NpcVirtualAim aim = new NpcVirtualAim();
         // 目标倒地且位于高一层楼 (dz = (1.0 + 0.22) - (0.0 + 0.495) = 0.725F)，水平距 4.0F
