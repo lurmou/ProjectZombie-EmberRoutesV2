@@ -41,11 +41,17 @@ public final class CqbController {
 
     /** 显式载入 4 相位角列表（用于脱机 JUnit 与 {@code B42CombatRuntime} 扫描结果）。 */
     public void setSectorYaws(float[] yaws, int count) {
-        int n = Math.max(0, Math.min(MAX_PHASES, count));
-        this.phaseCount = n;
+        // count 与数组长度不一致 / 数组为空时按实际可读范围钳制；非有限扇区角
+        // 没有方向可言，丢弃该扇区而不是把 NaN 写进相位表毒化后续每帧切角。
+        int n = yaws == null ? 0 : Math.max(0, Math.min(Math.min(MAX_PHASES, count), yaws.length));
+        int kept = 0;
         for (int i = 0; i < n; i++) {
-            this.phaseYawsRad[i] = yaws[i];
+            if (Float.isFinite(yaws[i])) {
+                this.phaseYawsRad[kept++] = yaws[i];
+            }
         }
+        this.phaseCount = kept;
+        n = kept;
         if (this.phaseCursor >= Math.max(1, n)) {
             this.phaseCursor = 0;
         }
@@ -63,7 +69,13 @@ public final class CqbController {
         if (phaseCount <= 0) {
             seedFallbackCrossSectors(currentBodyYawRad);
         }
-        phaseTimerSec += Math.max(0.0, dtSim);
+        // Math.max(0, NaN) 按 Java 语义仍为 NaN：一次 NaN dt 会把计时器毒成
+        // NaN，之后有限 dt 也永不达到驻留阈值、游标永不轮转。未知 dt 按 0 计，
+        // 已毒化的计时器先归零自愈；+Infinity 维持原口径（立即轮转一相位）。
+        if (!Double.isFinite(phaseTimerSec)) {
+            phaseTimerSec = 0.0;
+        }
+        phaseTimerSec += Double.isNaN(dtSim) ? 0.0 : Math.max(0.0, dtSim);
         if (phaseTimerSec >= PHASE_DWELL_SIM_SEC) {
             phaseTimerSec = 0.0;
             phaseCursor = (phaseCursor + 1) % phaseCount;
@@ -76,9 +88,11 @@ public final class CqbController {
                     selfY,
                     selfZ,
                     desiredYaw,
-                    Math.min(6.0F, Math.max(2.5F, weaponRange)),
+                    Float.isFinite(weaponRange)
+                            ? Math.min(6.0F, Math.max(2.5F, weaponRange))
+                            : 2.5F,
                     SECTOR_SLEW_DEG_PER_SEC,
-                    (float) Math.max(0.01, dtSim));
+                    (float) (Double.isNaN(dtSim) ? 0.01 : Math.max(0.01, dtSim)));
         }
         return desiredYaw;
     }
@@ -101,6 +115,10 @@ public final class CqbController {
     }
 
     public void seedFallbackCrossSectors(float baseYawRad) {
+        // 基准角非有限时 normalizeRadians 全表返回 NaN：落 0 基准仍给出有限十字扇区。
+        if (!Float.isFinite(baseYawRad)) {
+            baseYawRad = 0.0F;
+        }
         phaseCount = MAX_PHASES;
         phaseYawsRad[0] = NpcVirtualAim.normalizeRadians(baseYawRad);
         phaseYawsRad[1] = NpcVirtualAim.normalizeRadians(baseYawRad + (float) (Math.PI * 0.25));
@@ -112,7 +130,8 @@ public final class CqbController {
     }
 
     public static int findSimilarSector(float[] list, int count, float yaw) {
-        for (int i = 0; i < count; i++) {
+        int n = list == null ? 0 : Math.max(0, Math.min(count, list.length));
+        for (int i = 0; i < n; i++) {
             if (Math.abs(NpcVirtualAim.shortestAngleDelta(list[i], yaw)) < Math.toRadians(35.0)) {
                 return i;
             }
