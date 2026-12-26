@@ -157,8 +157,9 @@ public final class BatchTourBuilder {
             double bestDistSq = Double.MAX_VALUE;
             for (int i = 0, n = remaining.size(); i < n; i++) {
                 T cand = remaining.get(i);
-                double dx = xFn.applyAsInt(cand) - curX;
-                double dy = yFn.applyAsInt(cand) - curY;
+                // 先拓宽再相减：int 相减在坐标极值处溢出回绕，距离平方会把远点读成近点。
+                double dx = (double) xFn.applyAsInt(cand) - curX;
+                double dy = (double) yFn.applyAsInt(cand) - curY;
                 double dSq = dx * dx + dy * dy;
                 if (dSq < bestDistSq) {
                     bestDistSq = dSq;
@@ -209,8 +210,13 @@ public final class BatchTourBuilder {
         double[] toEnd = new double[n];
         double[][] pair = new double[n][n];
         for (int i = 0; i < n; i++) {
-            fromStart[i] = travelDist3D(startX, startY, startZ, xs[i], ys[i], zs[i]);
-            toEnd[i] = travelDist3D(xs[i], ys[i], zs[i], endX, endY, endZ);
+            // 起/终点来自引擎坐标，非有限时边界距离为 NaN/∞：精确解的 DP 初值全非有限，
+            // parent 链断裂回溯到 -1 崩溃；2-opt 贪心首步选不到点同样崩。未知边界按
+            // 中性 0 计（只优化站间路径与另一端边界），站间距离由 int 坐标恒有限。
+            double startDist = travelDist3D(startX, startY, startZ, xs[i], ys[i], zs[i]);
+            double endDist = travelDist3D(xs[i], ys[i], zs[i], endX, endY, endZ);
+            fromStart[i] = Double.isFinite(startDist) ? startDist : 0.0;
+            toEnd[i] = Double.isFinite(endDist) ? endDist : 0.0;
             for (int j = i + 1; j < n; j++) {
                 double d = travelDist3D(xs[i], ys[i], zs[i], xs[j], ys[j], zs[j]);
                 pair[i][j] = d;
