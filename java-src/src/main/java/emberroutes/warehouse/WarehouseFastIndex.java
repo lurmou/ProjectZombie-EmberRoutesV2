@@ -1055,13 +1055,34 @@ public final class WarehouseFastIndex {
         if (s == null || s.rects.isEmpty()) {
             return Double.MAX_VALUE;
         }
+        return distanceToRects2D(s.rects, x, y);
+    }
+
+    /**
+     * 点到矩形集的最近距离（纯函数，供离线单测）。
+     *
+     * <p>非有限坐标一律按「位置未知」返回 {@code Double.MAX_VALUE}（与无据点同哨兵）：
+     * NaN 与任何边界的比较都为假，旧三元判定会把 NaN 轴当作落在矩形内（dx/dy=0），
+     * 于是未知位置被读成「在领地内、距离 0」——守卫不折返、威胁被当作已进交战圈、
+     * 配送不降级提货箱。±Infinity 旧口径给出 Infinity 而非哨兵，同样归一。
+     * 畸形矩形条目（null/长度不足/非正宽高）跳过；无有效矩形时返回哨兵。
+     */
+    static double distanceToRects2D(List<int[]> rects, double x, double y) {
+        if (rects == null || rects.isEmpty() || !Double.isFinite(x) || !Double.isFinite(y)) {
+            return Double.MAX_VALUE;
+        }
         double minDistSq = Double.MAX_VALUE;
-        for (int i = 0, n = s.rects.size(); i < n; i++) {
-            int[] r = s.rects.get(i);
+        boolean anyValid = false;
+        for (int i = 0, n = rects.size(); i < n; i++) {
+            int[] r = rects.get(i);
+            if (r == null || r.length < 4 || r[2] <= 0 || r[3] <= 0) {
+                continue;
+            }
+            anyValid = true;
             double x0 = r[0];
             double y0 = r[1];
-            double x1 = r[0] + r[2];
-            double y1 = r[1] + r[3];
+            double x1 = (double) r[0] + r[2];
+            double y1 = (double) r[1] + r[3];
             double dx = x < x0 ? (x0 - x) : (x > x1 ? (x - x1) : 0.0);
             double dy = y < y0 ? (y0 - y) : (y > y1 ? (y - y1) : 0.0);
             double dSq = dx * dx + dy * dy;
@@ -1072,7 +1093,7 @@ public final class WarehouseFastIndex {
                 minDistSq = dSq;
             }
         }
-        return Math.sqrt(minDistSq);
+        return anyValid ? Math.sqrt(minDistSq) : Double.MAX_VALUE;
     }
 
     public record LoadedSource(String containerId, int x, int y, int z, int count, String kind, String customName) {}
