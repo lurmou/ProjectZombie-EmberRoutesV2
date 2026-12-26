@@ -274,4 +274,66 @@ class CombatMicroKernelsTest {
         nanSelf.aimAtTarget(0.0F, Float.NaN, 0.0F, 0.0F, 10.0F, 0.0F, 0.0F, 0.0F, 0.0F, 15.0F, 0.05F);
         assertFalse(nanSelf.isActive());
     }
+
+    @Test
+    void aimReadinessAndFriendlyConeFailClosedOnUnknownInputs() {
+        // 健康对照：就绪/后坐阻塞/贴脸甩枪/远距未缩圈口径不变
+        assertTrue(AiAimingReadiness.isAimReady(1.0F, 0.0F, 2.0F, 8.0F, 14.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(1.0F, 1.5F, 2.0F, 8.0F, 14.0F, false));
+        assertTrue(AiAimingReadiness.isAimReady(6.0F, 0.0F, 4.0F, 2.0F, 12.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(6.0F, 0.0F, 4.0F, 10.0F, 12.0F, false));
+        // 有限负延迟（衰减过零）与零距离保持原口径
+        assertTrue(AiAimingReadiness.isAimReady(-1.0F, -1.0F, 0.0F, 0.0F, 14.0F, false));
+
+        // 未知输入一律不就绪：旧判定下 NaN 延迟两门全放行、NaN 射程落 0.5 回退、
+        // +Infinity/负距离、负角误差、NaN 移动时长（跳过收紧）都能判就绪
+        assertFalse(AiAimingReadiness.isAimReady(Float.NaN, 0.0F, 2.0F, 8.0F, 14.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(1.0F, Float.NaN, 2.0F, 8.0F, 14.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(1.0F, 0.0F, Float.NaN, 8.0F, 14.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(1.0F, 0.0F, -5.0F, 8.0F, 14.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(0.0F, 0.0F, 0.0F, Float.NaN, 14.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(
+                0.0F, 0.0F, 0.0F, Float.POSITIVE_INFINITY, 14.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(6.0F, 0.0F, 4.0F, -1.0F, 12.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(1.0F, 0.0F, 2.0F, 8.0F, Float.NaN, false));
+        assertFalse(AiAimingReadiness.isAimReady(
+                3.0F, 0.0F, 6.0F, 20.0F, Float.POSITIVE_INFINITY, false));
+        assertFalse(AiAimingReadiness.isAimReady(1.0F, 0.0F, 2.0F, 8.0F, -5.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(1.0F, 0.0F, 2.0F, 8.0F, 0.0F, false));
+        assertFalse(AiAimingReadiness.isAimReady(2.2F, 0.0F, 3.0F, 5.0F, 15.0F, false, Float.NaN));
+
+        // 安全锥健康对照：锥内阻塞、锥外放行、贴身 0.35 内排除、超检查半径放行
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, 8.0F, new float[]{4.0F}, new float[]{0.3F}, 1));
+        assertFalse(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, 8.0F, new float[]{4.0F}, new float[]{2.5F}, 1));
+        assertFalse(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, 8.0F, new float[]{0.2F}, new float[]{0.0F}, 1));
+        assertFalse(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, 8.0F, new float[]{100.0F}, new float[]{0.0F}, 1));
+        assertFalse(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, 8.0F, new float[0], new float[0], 0));
+
+        // 未知坐标/瞄向按阻塞停火；非单位瞄向按角度判定（半模正前方阻塞、
+        // 双倍模锥外 30 度放行）；数量超出数组或数组为 null 不抛异常、按阻塞
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, 8.0F, new float[]{Float.NaN}, new float[]{0.0F}, 1));
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                Float.NaN, 0.0F, 1.0F, 0.0F, 8.0F, new float[]{4.0F}, new float[]{0.0F}, 1));
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, Float.NaN, 0.0F, 8.0F, new float[]{4.0F}, new float[]{0.0F}, 1));
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 0.0F, 0.0F, 8.0F, new float[]{4.0F}, new float[]{0.0F}, 1));
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 0.5F, 0.0F, 8.0F, new float[]{4.0F}, new float[]{0.0F}, 1));
+        assertFalse(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 2.0F, 0.0F, 8.0F,
+                new float[]{3.464F}, new float[]{2.0F}, 1));
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, Float.NaN, new float[]{100.0F}, new float[]{0.0F}, 1));
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, 8.0F, new float[]{4.0F}, new float[]{0.0F}, 2));
+        assertTrue(AiAimingReadiness.isBlockedByFriendlyCone(
+                0.0F, 0.0F, 1.0F, 0.0F, 8.0F, null, null, 1));
+    }
 }
