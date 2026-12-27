@@ -7,3 +7,5 @@ java-src/bin/
 *.iml
 .serena/
 .cache/
+__pycache__/
+*.py[cod]
