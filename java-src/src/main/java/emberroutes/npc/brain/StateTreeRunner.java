@@ -26,7 +26,47 @@ public final class StateTreeRunner {
         if (root == null) {
             throw new IllegalArgumentException("StateTree root must not be null");
         }
+        validateTree(root, 0, new StateNode[MAX_DEPTH]);
         this.root = root;
+    }
+
+    /**
+     * 构造期一次性校验整棵树：深度不得超过定长栈 {@link #MAX_DEPTH}，子节点与评估器
+     * 不得为 null，祖先链不得成环。此前这些坏形态要等每帧 tick 的
+     * {@code resolveTargetPath} 才暴露——7 层深且子节点可进入时写
+     * {@code candChildIdx[MAX_DEPTH]} 直接数组越界，null 子节点/评估器则 NPE，
+     * 崩溃点远离建树错误。构造期 fail-fast 后 tick 路径无需再防御。
+     * 共享子树（DAG，非祖先重复）不在此拒绝。
+     */
+    private static void validateTree(StateNode node, int depth, StateNode[] ancestors) {
+        if (depth >= MAX_DEPTH) {
+            throw new IllegalArgumentException(
+                    "StateTree depth exceeds MAX_DEPTH=" + MAX_DEPTH + " at node '" + node.getId() + "'");
+        }
+        for (int i = 0; i < depth; i++) {
+            if (ancestors[i] == node) {
+                throw new IllegalArgumentException(
+                        "StateTree cycle detected at node '" + node.getId() + "'");
+            }
+        }
+        StateEvaluator[] evals = node.getEvaluators();
+        for (int i = 0; i < evals.length; i++) {
+            if (evals[i] == null) {
+                throw new IllegalArgumentException(
+                        "StateTree node '" + node.getId() + "' has null evaluator at index " + i);
+            }
+        }
+        ancestors[depth] = node;
+        StateNode[] children = node.getChildren();
+        for (int i = 0; i < children.length; i++) {
+            StateNode child = children[i];
+            if (child == null) {
+                throw new IllegalArgumentException(
+                        "StateTree node '" + node.getId() + "' has null child at index " + i);
+            }
+            validateTree(child, depth + 1, ancestors);
+        }
+        ancestors[depth] = null;
     }
 
     public StateNode getRoot() {
