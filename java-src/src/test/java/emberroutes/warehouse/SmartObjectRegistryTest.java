@@ -1,5 +1,6 @@
 package emberroutes.warehouse;
 
+import emberroutes.warehouse.SmartSlot.ContainerLease;
 import emberroutes.warehouse.SmartSlot.LeaseStatus;
 import emberroutes.warehouse.SmartSlot.SlotKind;
 import emberroutes.warehouse.SmartSlot.SmartSlotLease;
@@ -192,5 +193,129 @@ class SmartObjectRegistryTest {
         SmartObjectRegistry.unregisterSquare("s1", 7, 11, 0);
         assertFalse(grown.isActive());
         assertEquals(0b1011L, grown.getLoadedMask());
+    }
+
+    @Test
+    void nonFiniteContainerLeaseInputsAreRejectedWithoutPoisoningReservations() {
+        SmartSlot slot = SmartObjectRegistry.registerContainerSlot(
+                "s1", "box", 10, 10, 0, 1L, 0, null, 5, 100.0, 10.0, 0.0);
+        assertNotNull(slot);
+
+        // NaN/+Inf 入库重量：此前两道比较恒 false 直通，reservedInWeight 变 NaN
+        // 且释放后仍 NaN，此后任意重量入库判定恒通过。
+        assertNull(SmartObjectRegistry.acquireContainerInLease(
+                "s1", "box", "npc_1", Double.NaN, 10.0, 30.0, null));
+        assertNull(SmartObjectRegistry.acquireContainerInLease(
+                "s1", "box", "npc_1", Double.POSITIVE_INFINITY, 10.0, 30.0, null));
+        // 非有限时钟/ttl：此前生成永不到期租约，预留永不回收。
+        assertNull(SmartObjectRegistry.acquireContainerInLease(
+                "s1", "box", "npc_1", 10.0, Double.NaN, 30.0, null));
+        assertNull(SmartObjectRegistry.acquireContainerInLease(
+                "s1", "box", "npc_1", 10.0, 10.0, Double.NaN, null));
+        assertNull(SmartObjectRegistry.acquireContainerOutLease(
+                "s1", "box", "npc_1", 2, 10.0, Double.POSITIVE_INFINITY, null));
+        // 有限入参相加溢出 Inf 同样拒绝，且不得留下预留。
+        assertNull(SmartObjectRegistry.acquireContainerInLease(
+                "s1", "box", "npc_1", 10.0, 1.0E308, 1.0E308, null));
+        assertEquals(0.0, slot.getReservedInWeight(), 1.0E-9);
+        assertEquals(0, slot.getReservedOutItemCount());
+        assertEquals(90.0, slot.getFreeInWeight(), 1.0E-9);
+
+        // 健康对照：正常入库/出库租约与到期回收不变；ttl<=0 无到期语义保留。
+        ContainerLease in = SmartObjectRegistry.acquireContainerInLease(
+                "s1", "box", "npc_1", 10.0, 10.0, 30.0, null);
+        assertNotNull(in);
+        assertEquals(10.0, slot.getReservedInWeight(), 1.0E-9);
+        assertEquals(80.0, slot.getFreeInWeight(), 1.0E-9);
+        SmartObjectRegistry.refreshTimeBasedStates("s1", 41.0);
+        assertEquals(0.0, slot.getReservedInWeight(), 1.0E-9);
+        ContainerLease noExpiry = SmartObjectRegistry.acquireContainerOutLease(
+                "s1", "box", "npc_1", 2, 50.0, 0.0, null);
+        assertNotNull(noExpiry);
+        SmartObjectRegistry.refreshTimeBasedStates("s1", 10_000.0);
+        assertEquals(2, slot.getReservedOutItemCount());
+        SmartObjectRegistry.releaseContainerLease(noExpiry);
+        assertEquals(0, slot.getReservedOutItemCount());
+    }
+
+    @Test
+    void nonFiniteCapacityAndUsedWeightFailClosed() {
+        SmartSlot nanCap = SmartObjectRegistry.registerContainerSlot(
+                "s1", "nan_cap", 10, 10, 0, 1L, 0, null, 5, Double.NaN, 0.0, 0.0);
+        assertNotNull(nanCap);
+        assertEquals(0.0, nanCap.getFreeInWeight(), 1.0E-9);
+        assertNull(SmartObjectRegistry.acquireContainerInLease(
+                "s1", "nan_cap", "npc_1", 1.0, 10.0, 30.0, null));
+
+        SmartSlot nanUsed = SmartObjectRegistry.registerContainerSlot(
+                "s1", "nan_used", 11, 10, 0, 1L, 0, null, 5, 100.0, Double.NaN, 0.0);
+        assertNotNull(nanUsed);
+        assertEquals(0.0, nanUsed.getFreeInWeight(), 1.0E-9);
+
+        SmartSlot infBoth = SmartObjectRegistry.registerContainerSlot(
+                "s1", "inf_both", 12, 10, 0, 1L, 0, null, 5,
+                Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, 0.0);
+        assertNotNull(infBoth);
+        assertEquals(0.0, infBoth.getFreeInWeight(), 1.0E-9);
+
+        // 健康对照：+Inf 容量 + 有限已用保留无限容器语义；普通容量不变。
+        SmartSlot infCap = SmartObjectRegistry.registerContainerSlot(
+                "s1", "inf_cap", 13, 10, 0, 1L, 0, null, 5,
+                Double.POSITIVE_INFINITY, 10.0, 0.0);
+        assertNotNull(infCap);
+        assertEquals(Double.POSITIVE_INFINITY, infCap.getFreeInWeight());
+        assertNotNull(SmartObjectRegistry.acquireContainerInLease(
+                "s1", "inf_cap", "npc_1", 1_000.0, 10.0, 30.0, null));
+    }
+
+    @Test
+    void nonFiniteClockAndCooldownMarksDoNotPoisonRegistry() {
+        SmartZoningPolicy.ContainerFilterRule bufferRule = new SmartZoningPolicy.ContainerFilterRule();
+        bufferRule.role = ContainerRole.BUFFER_IN;
+        SmartSlot slot = SmartObjectRegistry.registerContainerSlot(
+                "s1", "box", 10, 10, 0, 1L, 0, bufferRule, 5, 100.0, 10.0, Double.NaN);
+        assertNotNull(slot);
+        // 坏时钟注册：广播起点回退注册表时钟 0，不得写 NaN。
+        assertEquals(0.0, slot.getAdvertisedHaulOutSinceSimTime(), 1.0E-9);
+
+        SmartObjectRegistry.setCurrentSimTime(20.0);
+        SmartObjectRegistry.setCurrentSimTime(Double.NaN);
+        SmartObjectRegistry.setCurrentSimTime(Double.POSITIVE_INFINITY);
+        assertEquals(20.0, SmartObjectRegistry.getCurrentSimTime(), 1.0E-9);
+        SmartObjectRegistry.refreshTimeBasedStates("s1", Double.NaN);
+        assertEquals(20.0, SmartObjectRegistry.getCurrentSimTime(), 1.0E-9);
+
+        // NaN 保护窗/冷却标记此前经 Math.max 永久毒化，后续有限标记也救不回。
+        SmartObjectRegistry.markWithdrawnWindow("s1", "box", Double.NaN);
+        SmartObjectRegistry.markFullCooldown("s1", "box", Double.POSITIVE_INFINITY);
+        assertFalse(slot.isWithdrawnAt(25.0));
+        assertFalse(slot.isFullCooldownAt(25.0));
+        SmartObjectRegistry.markWithdrawnWindow("s1", "box", 100.0);
+        SmartObjectRegistry.markFullCooldown("s1", "box", 90.0);
+        assertTrue(slot.isWithdrawnAt(25.0));
+        assertTrue(slot.isFullCooldownAt(25.0));
+        assertFalse(slot.isWithdrawnAt(101.0));
+    }
+
+    @Test
+    void nonFiniteSeatLeaseInputsAreRejected() {
+        SmartObjectRegistry.registerTile("s1", SlotKind.SEAT, 10, 10, 0, 0, 0, 1, 1);
+        // expires NaN 此前使 isOccupiedAt 恒 false，同一座位可被重复申领。
+        assertNull(SmartObjectRegistry.acquireNearest(
+                "s1", SlotKind.SEAT, "npc_1", 10.0F, 10.0F, 0, Double.NaN, 30.0, null));
+        assertNull(SmartObjectRegistry.acquireNearest(
+                "s1", SlotKind.SEAT, "npc_1", 10.0F, 10.0F, 0, 10.0, Double.NaN, null));
+        assertNull(SmartObjectRegistry.acquireNearest(
+                "s1", SlotKind.SEAT, "npc_1", 10.0F, 10.0F, 0, 10.0,
+                Double.POSITIVE_INFINITY, null));
+        assertNull(SmartObjectRegistry.acquireNearest(
+                "s1", SlotKind.SEAT, "npc_1", 10.0F, 10.0F, 0, 1.0E308, 1.0E308, null));
+
+        // 健康对照：正常申领后第二人被挡，ttl<=0 无到期语义保留。
+        SmartSlotLease lease = SmartObjectRegistry.acquireNearest(
+                "s1", SlotKind.SEAT, "npc_1", 10.0F, 10.0F, 0, 10.0, 0.0, null);
+        assertNotNull(lease);
+        assertNull(SmartObjectRegistry.acquireNearest(
+                "s1", SlotKind.SEAT, "npc_2", 10.0F, 10.0F, 0, 10_000.0, 30.0, null));
     }
 }

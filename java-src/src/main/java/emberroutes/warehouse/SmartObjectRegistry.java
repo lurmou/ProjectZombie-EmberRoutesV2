@@ -70,7 +70,10 @@ public final class SmartObjectRegistry {
     private SmartObjectRegistry() {}
 
     public static void setCurrentSimTime(double simTime) {
-        currentSimTime = Math.max(0.0, simTime);
+        // Math.max(0, NaN) == NaN：坏帧时钟一旦写入，广播起点/冷却判定全变 NaN 且无法自愈。
+        if (Double.isFinite(simTime)) {
+            currentSimTime = Math.max(0.0, simTime);
+        }
     }
 
     public static double getCurrentSimTime() {
@@ -489,7 +492,7 @@ public final class SmartObjectRegistry {
 
     /** 寻路遇到特定方位 {@code NO_PATH / STUCK} 时记 30s 局部退避，驱动下次自动换侧。 */
     public static synchronized void markStandDirFailed(SmartSlot slot, int dirIdx, double simTime) {
-        if (slot != null && dirIdx >= 0 && dirIdx < 8) {
+        if (slot != null && dirIdx >= 0 && dirIdx < 8 && Double.isFinite(simTime)) {
             slot.standDirBackoffUntil[dirIdx] = simTime + STAND_DIR_BACKOFF_SEC;
         }
     }
@@ -716,8 +719,13 @@ public final class SmartObjectRegistry {
         slot.priority = safeRule.priority;
         slot.filterEnabled = safeRule.enabled;
         slot.availableItemCount = Math.max(0, availableItemCount);
-        slot.capacity = Math.max(0.0, capacity);
-        slot.usedWeight = Math.max(0.0, usedWeight);
+        // Math.max(0, NaN) == NaN 会让 getFreeInWeight() 变 NaN，入库容量判定
+        // (free + eps < weight) 对任意重量恒 false，等于无限入库。坏容量按 0
+        // (fail-closed)；+Inf 容量视为引擎无限容器保留。坏已用重量按装满处理。
+        slot.capacity = Double.isNaN(capacity) ? 0.0 : Math.max(0.0, capacity);
+        slot.usedWeight = Double.isNaN(usedWeight) || usedWeight == Double.POSITIVE_INFINITY
+                ? slot.capacity
+                : Math.max(0.0, usedWeight);
 
         updateHaulOutAdvertisement(ss, slot, simTime);
         if (slot.advertisedHaulOutListIdx >= 0
@@ -773,6 +781,11 @@ public final class SmartObjectRegistry {
 
     /** $O(1)$ 侵入式维护 {@code BUFFER_IN} 逆向广播表 {@code advertisedHaulOutSlots}。 */
     private static void updateHaulOutAdvertisement(SettlementSlots ss, SmartSlot slot, double simTime) {
+        // 坏时钟不得写入广播起点（Math.max(0, NaN) == NaN，拍卖老化永 NaN）：
+        // 回退到注册表当前时钟（本身已守卫有限），仍坏则按 0。
+        if (!Double.isFinite(simTime)) {
+            simTime = Double.isFinite(currentSimTime) ? currentSimTime : 0.0;
+        }
         boolean shouldAdvertise = slot.active
                 && slot.kind == SlotKind.CONTAINER
                 && slot.containerRole == ContainerRole.BUFFER_IN
@@ -851,6 +864,11 @@ public final class SmartObjectRegistry {
         if (settlementId == null || slotId == null || npcId == null) {
             return null;
         }
+        // 非有限时钟/ttl 会生成永不到期租约（expires NaN/Inf 时 isExpiredAt 恒
+        // false，预留件数/负重永不回收）；ttl<=0 的无到期语义只对有限值保留。
+        if (!Double.isFinite(simTime) || !Double.isFinite(ttlSec)) {
+            return null;
+        }
         SettlementSlots ss = SETTLEMENTS.get(settlementId);
         if (ss == null) {
             return null;
@@ -860,6 +878,11 @@ public final class SmartObjectRegistry {
             return null;
         }
 
+        double expires = ttlSec > 0.0 ? (simTime + ttlSec) : 0.0;
+        if (!Double.isFinite(expires)) {
+            // 有限入参相加溢出 Inf 同样是永不到期；须在写入任何预留之前拒绝。
+            return null;
+        }
         int reservedItems = 0;
         double reservedWeight = 0.0;
         if (direction == LeaseDirection.OUTBOUND) {
@@ -873,14 +896,16 @@ public final class SmartObjectRegistry {
             reservedItems = Math.min(itemCount, avail);
             slot.reservedOutItemCount += reservedItems;
         } else {
-            if (weight <= 0.0 || slot.isFullCooldownAt(simTime) || slot.getFreeInWeight() + 1.0E-4 < weight) {
+            // NaN 重量两道比较恒 false 会直通并毒化 reservedInWeight（释放后仍
+            // NaN，此后任意重量入库判定恒通过）；+Inf 同理拒绝。
+            if (!Double.isFinite(weight) || weight <= 0.0 || slot.isFullCooldownAt(simTime)
+                    || slot.getFreeInWeight() + 1.0E-4 < weight) {
                 return null;
             }
             reservedWeight = weight;
             slot.reservedInWeight += reservedWeight;
         }
 
-        double expires = ttlSec > 0.0 ? (simTime + ttlSec) : 0.0;
         ContainerLease lease = new ContainerLease(
                 slot, nextLeaseToken++, npcId, direction, reservedItems, reservedWeight, expires);
         slot.containerLeases.add(lease);
@@ -914,6 +939,9 @@ public final class SmartObjectRegistry {
 
     /** 清理超时物流软租约并刷新 60s 提货保护窗到期后的 {@code BUFFER_IN} 广播。 */
     public static synchronized void refreshTimeBasedStates(String settlementId, double simTime) {
+        if (!Double.isFinite(simTime)) {
+            return;
+        }
         currentSimTime = Math.max(currentSimTime, simTime);
         if (settlementId == null) {
             return;
@@ -940,6 +968,10 @@ public final class SmartObjectRegistry {
     }
 
     public static synchronized void markWithdrawnWindow(String settlementId, String containerId, double untilSimTime) {
+        if (!Double.isFinite(untilSimTime)) {
+            // Math.max(old, NaN) == NaN 且之后 Math.max(NaN, 有限) 仍 NaN，保护窗永久失效。
+            return;
+        }
         SmartSlot slot = getContainerSlot(settlementId, containerId);
         if (slot == null) {
             return;
@@ -952,6 +984,9 @@ public final class SmartObjectRegistry {
     }
 
     public static synchronized void markFullCooldown(String settlementId, String containerId, double untilSimTime) {
+        if (!Double.isFinite(untilSimTime)) {
+            return;
+        }
         SmartSlot slot = getContainerSlot(settlementId, containerId);
         if (slot != null) {
             slot.fullCooldownUntilSimTime = Math.max(slot.fullCooldownUntilSimTime, untilSimTime);
@@ -1175,6 +1210,12 @@ public final class SmartObjectRegistry {
             double simTime,
             double ttlSimSeconds,
             Predicate<SmartSlot> extraFilter) {
+        // expires NaN 时 isOccupiedAt 恒 false，同一床/座会被第二人重复申领；
+        // expires Inf 则永久占用。ttl<=0 无到期语义只对有限值保留。
+        if (!Double.isFinite(simTime) || !Double.isFinite(ttlSimSeconds)
+                || (ttlSimSeconds > 0.0 && !Double.isFinite(simTime + ttlSimSeconds))) {
+            return null;
+        }
         SmartSlot best = findNearestCandidate(
                 settlementId, kind, npcId, npcX, npcY, npcZ, simTime, extraFilter);
         if (best == null) {
