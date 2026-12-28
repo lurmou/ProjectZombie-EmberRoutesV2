@@ -44,13 +44,31 @@ public final class HordeRetreatPolicy {
         goalScratch[1] = 0.0F;
     }
 
+    /**
+     * 非有限输入一律视为未知：NaN 距离平方的比较恒为 false，若只靠
+     * {@code distSq >= R*R} 拦截，update 会把 NaN 质心误判为「已在警戒圈内」
+     * 触发撤退（wouldTrigger 用 {@code <} 判定却返回 false，两入口口径相反）；
+     * NaN/±Inf simTime 写入 enteredAt 后 elapsed 恒为 NaN，最小驻留与超时
+     * 退出永不成立，撤退叶 canContinue 恒 true 把 NPC 钉死在撤退态。
+     */
+    private static boolean finiteInputs(
+            float selfX, float selfY, float clusterX, float clusterY, double simTimeSec) {
+        return Float.isFinite(selfX)
+                && Float.isFinite(selfY)
+                && Float.isFinite(clusterX)
+                && Float.isFinite(clusterY)
+                && Double.isFinite(simTimeSec);
+    }
+
     /** 只读判断当前是否满足进入撤退条件（不修改状态机或冷却时间戳）。 */
     public boolean wouldTrigger(
             float selfX, float selfY, boolean hasCluster, float clusterX, float clusterY, double simTimeSec) {
         if (active) {
             return true;
         }
-        if (!hasCluster || simTimeSec < cooldownUntilSimSec) {
+        if (!hasCluster
+                || !finiteInputs(selfX, selfY, clusterX, clusterY, simTimeSec)
+                || simTimeSec < cooldownUntilSimSec) {
             return false;
         }
         float dx = selfX - clusterX;
@@ -87,6 +105,16 @@ public final class HordeRetreatPolicy {
             EmberSquadDirector.PassabilityProbe probe,
             EmberSquadDirector director) {
         if (active) {
+            if (!Double.isFinite(simTimeSec)) {
+                // 时钟未知时维持现状、不写任何时间戳，等有限时钟恢复后正常结算。
+                return true;
+            }
+            if (!Double.isFinite(enteredAtSimSec)) {
+                // 防御：进入时刻已被毒化时 elapsed 恒 NaN 永不退出，直接结算冷却。
+                active = false;
+                cooldownUntilSimSec = simTimeSec + COOLDOWN_SIM_SEC;
+                return false;
+            }
             double elapsed = simTimeSec - enteredAtSimSec;
             float distToGoalSq = (targetX - selfX) * (targetX - selfX) + (targetY - selfY) * (targetY - selfY);
             float distFromClusterSq = (selfX - clusterX) * (selfX - clusterX) + (selfY - clusterY) * (selfY - clusterY);
@@ -101,7 +129,9 @@ public final class HordeRetreatPolicy {
             return true;
         }
 
-        if (!hasCluster || simTimeSec < cooldownUntilSimSec) {
+        if (!hasCluster
+                || !finiteInputs(selfX, selfY, clusterX, clusterY, simTimeSec)
+                || simTimeSec < cooldownUntilSimSec) {
             return false;
         }
         float dx = selfX - clusterX;
@@ -124,8 +154,9 @@ public final class HordeRetreatPolicy {
 
         CombatLocomotionSolver.pickSafeRetreatGoal(
                 selfX, selfY, selfZ, dirX, dirY, RETREAT_DISTANCE_TILES, director, probe, goalScratch);
-        this.targetX = goalScratch[0];
-        this.targetY = goalScratch[1];
+        // 目标点非有限时 arrivedGoal 恒 false，只能靠超时退出；回退到背离方向直推点。
+        this.targetX = Float.isFinite(goalScratch[0]) ? goalScratch[0] : selfX + dirX * RETREAT_DISTANCE_TILES;
+        this.targetY = Float.isFinite(goalScratch[1]) ? goalScratch[1] : selfY + dirY * RETREAT_DISTANCE_TILES;
         this.enteredAtSimSec = simTimeSec;
         this.active = true;
         return true;
