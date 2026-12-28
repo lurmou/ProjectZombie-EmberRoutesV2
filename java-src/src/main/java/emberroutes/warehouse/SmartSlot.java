@@ -309,7 +309,13 @@ public final class SmartSlot {
     }
 
     public double getFreeInWeight() {
-        return Math.max(0.0, capacity - usedWeight - reservedInWeight);
+        double free = capacity - usedWeight - reservedInWeight;
+        // 任一分量坏值使 free 变 NaN 时按 0（fail-closed）：NaN 会让调用方
+        // free + eps < weight 恒 false，等于无限入库。+Inf 容量保留无限语义。
+        if (Double.isNaN(free)) {
+            return 0.0;
+        }
+        return Math.max(0.0, free);
     }
 
     public double getWithdrawnUntilSimTime() {
