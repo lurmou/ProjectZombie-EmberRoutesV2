@@ -144,6 +144,53 @@ class CombatMicroKernelsTest {
     }
 
     @Test
+    void hordeRetreatRejectsNonFiniteInputsAndClockPoisoning() {
+        EmberSquadDirector.PassabilityProbe open = (x1, y1, x2, y2, z) -> true;
+        float nan = Float.NaN;
+        float inf = Float.POSITIVE_INFINITY;
+
+        // 非有限质心/自身坐标/时钟：wouldTrigger 与 update 口径一致，一律不触发
+        // （修复前 NaN 质心 update 误触发、NaN 时钟写入 enteredAt 后永不退出）。
+        float[][] badCoords = {
+            {12.0F, 10.0F, nan, 10.0F},
+            {12.0F, 10.0F, 10.0F, nan},
+            {nan, 10.0F, 10.0F, 10.0F},
+            {12.0F, nan, 10.0F, 10.0F},
+            {12.0F, 10.0F, inf, 10.0F},
+            {12.0F, 10.0F, 10.0F, -inf},
+        };
+        for (float[] c : badCoords) {
+            HordeRetreatPolicy p = new HordeRetreatPolicy();
+            assertFalse(p.wouldTrigger(c[0], c[1], true, c[2], c[3], 10.0));
+            assertFalse(p.update(c[0], c[1], 0, true, c[2], c[3], 10.0, open));
+            assertFalse(p.isActive());
+        }
+        for (double badTime : new double[] {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            HordeRetreatPolicy p = new HordeRetreatPolicy();
+            assertFalse(p.wouldTrigger(12.0F, 10.0F, true, 10.0F, 10.0F, badTime));
+            assertFalse(p.update(12.0F, 10.0F, 0, true, 10.0F, 10.0F, badTime, open));
+            assertFalse(p.isActive());
+        }
+
+        // 健康对照：有限输入照常触发；撤退中时钟变 NaN 只维持不毒化，
+        // 有限时钟恢复后按原 enteredAt 正常退出且冷却有限、可再触发。
+        HordeRetreatPolicy policy = new HordeRetreatPolicy();
+        assertTrue(policy.wouldTrigger(12.0F, 10.0F, true, 10.0F, 10.0F, 10.0));
+        assertTrue(policy.update(12.0F, 10.0F, 0, true, 10.0F, 10.0F, 10.0, open));
+        assertTrue(policy.update(15.0F, 10.0F, 0, true, 10.0F, 10.0F, Double.NaN, open));
+        assertTrue(policy.isActive());
+        assertFalse(policy.update(15.0F, 10.0F, 0, true, 10.0F, 10.0F, 11.4, open));
+        assertFalse(policy.isActive());
+        assertTrue(policy.update(11.5F, 10.0F, 0, true, 10.0F, 10.0F, 15.5, open));
+
+        // 撤退中质心变 NaN：到达/安全距离判定恒 false，但超时退出仍成立。
+        HordeRetreatPolicy timedOut = new HordeRetreatPolicy();
+        assertTrue(timedOut.update(12.0F, 10.0F, 0, true, 10.0F, 10.0F, 10.0, open));
+        assertFalse(timedOut.update(12.0F, 10.0F, 0, true, nan, 10.0F, 13.1, open));
+        assertFalse(timedOut.isActive());
+    }
+
+    @Test
     void virtualAimReadinessSafetyConeAndCqbSweep() {
         NpcVirtualAim aim = new NpcVirtualAim();
         // 从 0 rad 转向目标 (+10, 0) 带 y 方向速度 +2 格/s（0.12s 提前量 = +0.24 格）
