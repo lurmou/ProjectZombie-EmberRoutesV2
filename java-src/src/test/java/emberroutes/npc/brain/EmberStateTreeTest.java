@@ -233,4 +233,60 @@ class EmberStateTreeTest {
         router.shutdown(ctx);
         assertTrue(log.contains("cleanup:FOLLOW:followToken"));
     }
+
+    private static TestNode chain(int levels, List<String> log) {
+        TestNode node = new TestNode("L" + (levels - 1), null, null, 0.0, false, log, null, null, null);
+        for (int i = levels - 2; i >= 0; i--) {
+            node = new TestNode("L" + i, new StateNode[]{node}, null, 0.0, false, log, null, null, null);
+        }
+        return node;
+    }
+
+    @Test
+    void constructorRejectsTreeShapesThatWouldCrashTick() {
+        List<String> log = new ArrayList<>();
+
+        // 健康对照：恰好 MAX_DEPTH 层可正常进入并 tick
+        StateTreeRunner ok = new StateTreeRunner(chain(StateTreeRunner.MAX_DEPTH, log));
+        BrainContext ctx = new BrainContext("npc_depth");
+        ctx.simTime = 1.0;
+        ok.tick(ctx);
+        assertEquals(StateTreeRunner.MAX_DEPTH, ok.getActiveDepth());
+        assertEquals("L5", ok.getActiveLeaf().getId());
+
+        // 7 层：此前 tick 写 candChildIdx[MAX_DEPTH] 数组越界，现构造期拒绝
+        IllegalArgumentException deep = assertThrows(IllegalArgumentException.class,
+                () -> new StateTreeRunner(chain(StateTreeRunner.MAX_DEPTH + 1, log)));
+        assertTrue(deep.getMessage().contains("MAX_DEPTH"), deep.getMessage());
+
+        // null 子节点 / null 评估器：此前 tick 才 NPE
+        TestNode nullChild = new TestNode("ROOT", new StateNode[]{null}, null, 0.0, false, log, null, null, null);
+        assertThrows(IllegalArgumentException.class, () -> new StateTreeRunner(nullChild));
+        TestNode nullEval = new TestNode("ROOT", null, new StateEvaluator[]{null}, 0.0, false, log, null, null, null);
+        assertThrows(IllegalArgumentException.class, () -> new StateTreeRunner(nullEval));
+
+        // 祖先成环（经 getChildren 数组改写构造）：此前 tick 递归到越界
+        TestNode branch = new TestNode("BRANCH", new StateNode[1], null, 0.0, false, log, null, null, null);
+        TestNode cyclicRoot = new TestNode("ROOT", new StateNode[]{branch}, null, 0.0, false, log, null, null, null);
+        branch.getChildren()[0] = cyclicRoot;
+        IllegalArgumentException cycle = assertThrows(IllegalArgumentException.class,
+                () -> new StateTreeRunner(cyclicRoot));
+        assertTrue(cycle.getMessage().contains("cycle"), cycle.getMessage());
+
+        // 构造后改原数组不得毒化已建节点（防御拷贝）
+        StateNode[] kids = new StateNode[]{new TestNode("LEAF", null, null, 0.0, false, log, null, null, null)};
+        TestNode copied = new TestNode("ROOT", kids, null, 0.0, false, log, null, null, null);
+        kids[0] = null;
+        StateTreeRunner runner = new StateTreeRunner(copied);
+        runner.tick(ctx);
+        assertEquals("ROOT/LEAF", runner.getActivePathString());
+
+        // 非有限 minDwell 归零，不再让驻留比较恒 false
+        assertEquals(0.0, new TestNode("N", null, null, Double.NaN, false, log, null, null, null)
+                .getMinDwellSimSeconds());
+        assertEquals(0.0, new TestNode("N", null, null, Double.POSITIVE_INFINITY, false, log, null, null, null)
+                .getMinDwellSimSeconds());
+        assertEquals(2.5, new TestNode("N", null, null, 2.5, false, log, null, null, null)
+                .getMinDwellSimSeconds());
+    }
 }
