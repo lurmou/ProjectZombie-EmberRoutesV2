@@ -411,6 +411,13 @@ public final class NpcSnapshot {
         s.y = in.readFloat();
         s.z = in.readFloat();
         s.dirAngleDeg = in.readFloat();
+        if (!Float.isFinite(s.x) || !Float.isFinite(s.y)
+                || !Float.isFinite(s.z) || !Float.isFinite(s.dirAngleDeg)) {
+            // 非有限坐标不是合法存档：NaN 经 (int) floor 变 0 可能误 phase-in，
+            // restoreTo 再把 NPC 位置写成 NaN 并在下次存盘 perpetuate。
+            // 与长度前缀同口径整表失败，保留原文件待恢复，不静默丢单个 NPC。
+            throw new IOException("Invalid non-finite position/angle in NPC snapshot");
+        }
         s.worldVersion = in.readInt();
 
         s.survivorDescData = readBytes(in);

@@ -97,6 +97,51 @@ class NpcSnapshotReadTest {
         assertArrayEquals(new int[]{1}, dst.attachedItemIndexes);
     }
 
+    /** 写出 readFrom 消费的全部字段（坐标/角度由用例自定，其余为空快照）。 */
+    private static byte[] snapshotWithFloats(float x, float y, float z, float dir)
+            throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bos);
+        writeString(out, "npc-1");
+        writeString(out, null);
+        out.writeFloat(x);
+        out.writeFloat(y);
+        out.writeFloat(z);
+        out.writeFloat(dir);
+        out.writeInt(249);
+        for (int i = 0; i < 7; i++) {
+            out.writeInt(-1);
+        }
+        out.writeInt(-1);
+        out.writeInt(-1);
+        out.writeInt(0);
+        out.writeInt(0);
+        out.flush();
+        return bos.toByteArray();
+    }
+
+    @Test
+    void nonFinitePositionOrAngleFailsInsteadOfPoisoningNpc() throws IOException {
+        float[] healthy = {10.5F, 20.5F, 0.0F, 90.0F};
+        float[] bad = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY};
+        for (int field = 0; field < healthy.length; field++) {
+            for (float badValue : bad) {
+                float[] vals = healthy.clone();
+                vals[field] = badValue;
+                DataInputStream in = streamOf(
+                        snapshotWithFloats(vals[0], vals[1], vals[2], vals[3]));
+                assertThrows(IOException.class, () -> NpcSnapshot.readFrom(in),
+                        "field " + field + " = " + badValue);
+            }
+        }
+        // 健康对照：负坐标、大有限值与 -0.0 仍正常读入。
+        NpcSnapshot dst = NpcSnapshot.readFrom(streamOf(
+                snapshotWithFloats(-12345.5F, 98765.25F, -0.0F, -720.0F)));
+        assertEquals(-12345.5F, dst.x);
+        assertEquals(98765.25F, dst.y);
+        assertEquals(-720.0F, dst.dirAngleDeg);
+    }
+
     @Test
     void hugeWornCountFailsInsteadOfAllocating() throws IOException {
         DataInputStream in = streamOf(prefixThroughIndexes(), ints(Integer.MAX_VALUE));
