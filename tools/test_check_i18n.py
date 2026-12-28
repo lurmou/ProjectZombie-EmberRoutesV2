@@ -4,7 +4,7 @@ can take. Since B42 42.20.2 a literal percent must be written %%; the only
 other legal form is a %1..%9 placeholder."""
 import unittest
 
-from check_i18n import find_bad_percent
+from check_i18n import find_bad_percent, has_bad_printf, placeholders
 
 
 class FindBadPercentTest(unittest.TestCase):
@@ -36,6 +36,29 @@ class FindBadPercentTest(unittest.TestCase):
         bad = find_bad_percent("ok %1 then 50% off")
         self.assertIsNotNone(bad)
         self.assertEqual(bad[0], len("ok %1 then 50"))
+
+
+class EscapeAwareScanTest(unittest.TestCase):
+    """%% is a literal percent: what follows it is plain text, not a
+    placeholder or printf specifier."""
+
+    def test_escaped_percent_is_not_a_placeholder(self):
+        self.assertEqual(placeholders("进度 %%1"), set())
+        self.assertEqual(placeholders("%%%%1"), set())
+        self.assertEqual(placeholders("100%%"), set())
+
+    def test_real_placeholders_still_counted(self):
+        self.assertEqual(placeholders("血量 %1 饥饿 %2"), {"1", "2"})
+        self.assertEqual(placeholders("%%%1"), {"1"})  # %% escape + %1
+        self.assertEqual(placeholders("%1 %% %1"), {"1"})
+
+    def test_escaped_printf_forms_pass(self):
+        for value in ["字面 %%s", "字面 %%d", "字面 %%f", "字面 %%.2f", "100%%"]:
+            self.assertFalse(has_bad_printf(value), value)
+
+    def test_unescaped_printf_forms_rejected(self):
+        for value in ["值 %s", "值 %d", "值 %f", "值 %.2f", "%% 后 %s"]:
+            self.assertTrue(has_bad_printf(value), value)
 
 
 if __name__ == "__main__":

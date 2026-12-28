@@ -22,8 +22,6 @@ GETTEXT_RE = re.compile(r'getText\s*\(\s*["\']([^"\']+)["\']')
 # IGUI_InventoryTooltip, ...) are referenced via getTextOrNull and must not be
 # required to exist in the mod's own translation files.
 MOD_KEY_LITERAL_RE = re.compile(r'["\']([A-Za-z][A-Za-z0-9_]*_ER_[A-Za-z0-9_]+)["\']')
-BAD_PRINTF_RE = re.compile(r"%(?:\.\d+)?[dsf]")
-POS_ARG_RE = re.compile(r"%(\d+)")
 
 
 def find_bad_percent(value: str) -> tuple[int, str] | None:
@@ -49,6 +47,57 @@ def find_bad_percent(value: str) -> tuple[int, str] | None:
             continue
         return i, value[i : i + 2]
     return None
+
+
+def placeholders(value: str) -> set[str]:
+    """Placeholder numbers (%1..%9) in a translation value, %% aware.
+
+    A regex findall cannot tell %%1 (literal percent + digit 1) from %1
+    (placeholder): it counts the escaped form too, so CN %%1 vs EN %1
+    passed parity while CN %%1 vs EN %% failed it. Scan left to right,
+    consuming %% escapes as a unit, like find_bad_percent.
+    """
+    found: set[str] = set()
+    i = 0
+    while i < len(value):
+        if value[i] == "%" and i + 1 < len(value):
+            nxt = value[i + 1]
+            if nxt == "%":
+                i += 2
+                continue
+            if nxt in "123456789":
+                found.add(nxt)
+                i += 2
+                continue
+        i += 1
+    return found
+
+
+def has_bad_printf(value: str) -> bool:
+    """True if value contains an unescaped Java printf specifier
+    (%d/%s/%f or %.Nf-style). %%s/%%d/%%.2f are literal text (escaped
+    percent followed by letters) and must pass: a plain regex search
+    matched the second % of the escape and rejected them, making a
+    literal %s impossible to ship in either spelling."""
+    i = 0
+    while i < len(value):
+        if value[i] != "%":
+            i += 1
+            continue
+        nxt = value[i + 1] if i + 1 < len(value) else ""
+        if nxt == "%":
+            i += 2
+            continue
+        if nxt in "dsf":
+            return True
+        if nxt == ".":
+            j = i + 2
+            while j < len(value) and value[j].isdigit():
+                j += 1
+            if j > i + 2 and j < len(value) and value[j] in "dsf":
+                return True
+        i += 1
+    return False
 
 
 def load_lang(lang: str) -> dict[str, str]:
@@ -77,7 +126,7 @@ def load_lang(lang: str) -> dict[str, str]:
             if not isinstance(v, str) or not v.strip():
                 print(f"[check_i18n] Empty translation value for {lang}/{jf.name}:{k}", file=sys.stderr)
                 sys.exit(1)
-            if BAD_PRINTF_RE.search(v):
+            if has_bad_printf(v):
                 print(
                     f"[check_i18n] Forbidden printf specifier in {lang}/{jf.name}:{k} -> '{v}' "
                     "(use %1, %2... for B42 Translator.getText)",
@@ -109,8 +158,8 @@ def main() -> int:
         return 1
 
     for k in sorted(cn):
-        p_cn = set(POS_ARG_RE.findall(cn[k]))
-        p_en = set(POS_ARG_RE.findall(en[k]))
+        p_cn = placeholders(cn[k])
+        p_en = placeholders(en[k])
         if p_cn != p_en:
             print(f"[check_i18n] Placeholder mismatch on '{k}': CN={p_cn} vs EN={p_en}", file=sys.stderr)
             return 1
