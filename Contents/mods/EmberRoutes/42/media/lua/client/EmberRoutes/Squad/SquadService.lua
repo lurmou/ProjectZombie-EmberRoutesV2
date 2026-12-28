@@ -102,25 +102,35 @@ local function ensureStore()
     if ModData and type(ModData.getOrCreate) == "function" then
         raw = ModData.getOrCreate(CONSTS.MODDATA_KEY)
     end
-    raw = raw or {}
-    raw.memberOrder = raw.memberOrder or {}
-    raw.callsigns = raw.callsigns or {}
-    raw.config = raw.config or {
-        formation = "WEDGE",
-        spacing = "STANDARD",
-        roe = "FREE_FIRE",
-        cqb = false,
-        orderMode = "FOLLOW",
-        autoVehicle = true,
-    }
-    raw.memberRoe = raw.memberRoe or {}
-    raw.memberCqb = raw.memberCqb or {}
-    raw.hud = raw.hud or {
-        visible = true,
-        collapsed = false,
-        x = nil,
-        y = nil,
-    }
+    -- Persisted ModData shape is untrusted (older saves, manual edits):
+    -- a non-table container must reset to its default instead of raising
+    -- on first index/# /pairs, which would kill onWorldReady (memberRoe)
+    -- or every poll (memberOrder) for the whole session. Same treatment
+    -- as SettlementStore's root normalization; well-formed tables and
+    -- partial config/hud tables are kept untouched.
+    if type(raw) ~= "table" then raw = {} end
+    if type(raw.memberOrder) ~= "table" then raw.memberOrder = {} end
+    if type(raw.callsigns) ~= "table" then raw.callsigns = {} end
+    if type(raw.config) ~= "table" then
+        raw.config = {
+            formation = "WEDGE",
+            spacing = "STANDARD",
+            roe = "FREE_FIRE",
+            cqb = false,
+            orderMode = "FOLLOW",
+            autoVehicle = true,
+        }
+    end
+    if type(raw.memberRoe) ~= "table" then raw.memberRoe = {} end
+    if type(raw.memberCqb) ~= "table" then raw.memberCqb = {} end
+    if type(raw.hud) ~= "table" then
+        raw.hud = {
+            visible = true,
+            collapsed = false,
+            x = nil,
+            y = nil,
+        }
+    end
     if raw.hud.visible == nil then
         raw.hud.visible = true
     end
