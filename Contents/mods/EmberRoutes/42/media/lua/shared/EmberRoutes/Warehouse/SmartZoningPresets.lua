@@ -37,12 +37,29 @@ local SmartZoningPresets = {
     },
 }
 
+-- 与 Java SmartZoningPolicy.registerPreset 同一归一口径：trim + 小写。
+-- Lua 侧若保留 "FOOD"/" food " 等变体键，syncAllToJava 的 pairs 顺序未定，
+-- 同步到 Java 时与内置 "food" 撞同一 id、谁覆盖谁不确定。
+local function normalizeKey(value)
+    if type(value) ~= "string" then
+        return nil
+    end
+    local trimmed = value:match("^%s*(.-)%s*$")
+    if trimmed == "" then
+        return nil
+    end
+    return trimmed:lower()
+end
+
 local function copyStringArray(list)
     local out = {}
+    local seen = {}
     if type(list) == "table" then
         for i = 1, #list do
-            if type(list[i]) == "string" and list[i] ~= "" then
-                out[#out + 1] = list[i]
+            local group = normalizeKey(list[i])
+            if group and not seen[group] then
+                seen[group] = true
+                out[#out + 1] = group
             end
         end
     end
@@ -51,7 +68,8 @@ end
 
 --- 强契约扩展点：允许附属子模组或 Compat 声明式注册自定义智能分拣预设并同步至 Java 过滤引擎。
 function SmartZoningPresets.registerPreset(id, def)
-    if type(id) ~= "string" or id == "" then
+    local normId = normalizeKey(id)
+    if not normId then
         return false, "INVALID_PRESET_ID"
     end
     if type(def) ~= "table" or type(def.groups) ~= "table" or #def.groups == 0 then
@@ -62,15 +80,17 @@ function SmartZoningPresets.registerPreset(id, def)
         return false, "EMPTY_PRESET_GROUPS"
     end
     local prio = tonumber(def.priority) or 3
+    if prio ~= prio then prio = 3 end -- NaN：比较恒假，须先落回默认
     if prio < 1 then prio = 1 elseif prio > 5 then prio = 5 end
+    prio = math.floor(prio)
 
-    SmartZoningPresets.presets[id] = {
+    SmartZoningPresets.presets[normId] = {
         groups = groups,
-        priority = math.floor(prio),
+        priority = prio,
     }
 
     if EmberRoutesJava and EmberRoutesJava.registerSmartZoningPreset then
-        EmberRoutesJava.registerSmartZoningPreset(id, groups, math.floor(prio))
+        EmberRoutesJava.registerSmartZoningPreset(normId, groups, prio)
     end
     return true
 end
