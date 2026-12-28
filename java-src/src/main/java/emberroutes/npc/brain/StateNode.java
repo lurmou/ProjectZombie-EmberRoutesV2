@@ -25,9 +25,12 @@ public abstract class StateNode {
             double minDwellSimSeconds,
             boolean preemptive) {
         this.id = id;
-        this.children = children != null ? children : EMPTY_CHILDREN;
-        this.evaluators = evaluators != null ? evaluators : EMPTY_EVALS;
-        this.minDwellSimSeconds = Math.max(0.0, minDwellSimSeconds);
+        // 防御拷贝：调用方事后改原数组（塞 null/更深子节点）不得绕过建树校验毒化 tick。
+        this.children = children != null ? children.clone() : EMPTY_CHILDREN;
+        this.evaluators = evaluators != null ? evaluators.clone() : EMPTY_EVALS;
+        // Math.max(0, NaN) 仍是 NaN，驻留比较恒 false 等于无防抖；非有限一律归零。
+        this.minDwellSimSeconds = Double.isFinite(minDwellSimSeconds)
+                ? Math.max(0.0, minDwellSimSeconds) : 0.0;
         this.preemptive = preemptive;
     }
 
