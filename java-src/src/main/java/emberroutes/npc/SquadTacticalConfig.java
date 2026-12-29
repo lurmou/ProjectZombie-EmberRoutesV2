@@ -155,9 +155,12 @@ public final class SquadTacticalConfig {
         if (!Float.isFinite(x) || !Float.isFinite(y)) {
             return;
         }
+        // hypot 对 Inf 分量返回 Inf，len > eps 守卫挡不住：dirX/Inf=NaN 会把
+        // 驻守朝向毒化为 NaN（锚点位置有限性已在上方校验，方向须同口径）。
         double len = Math.hypot(dirX, dirY);
-        float ux = len > 1.0E-4 ? (float) (dirX / len) : 0.0F;
-        float uy = len > 1.0E-4 ? (float) (dirY / len) : 1.0F;
+        boolean usableDir = len > 1.0E-4 && Double.isFinite(len);
+        float ux = usableDir ? (float) (dirX / len) : 0.0F;
+        float uy = usableDir ? (float) (dirY / len) : 1.0F;
         holdX = x;
         holdY = y;
         holdZ = z;
