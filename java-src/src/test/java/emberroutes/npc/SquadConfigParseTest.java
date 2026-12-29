@@ -45,6 +45,27 @@ class SquadConfigParseTest {
     }
 
     @Test
+    void holdAnchorInfiniteDirectionFallsBackInsteadOfNaN() {
+        // hypot(Inf, 0) = Inf 能过 len > eps 守卫，旧逻辑把驻守朝向写成 NaN。
+        try {
+            SquadTacticalConfig.setHoldAnchor(10.0F, 20.0F, 0,
+                    Float.POSITIVE_INFINITY, 0.0F);
+            assertEquals(0.0F, SquadTacticalConfig.getHoldDirX(), 0.0F);
+            assertEquals(1.0F, SquadTacticalConfig.getHoldDirY(), 0.0F);
+            SquadTacticalConfig.setHoldAnchor(10.0F, 20.0F, 0,
+                    Float.NaN, Float.NaN);
+            assertEquals(0.0F, SquadTacticalConfig.getHoldDirX(), 0.0F);
+            assertEquals(1.0F, SquadTacticalConfig.getHoldDirY(), 0.0F);
+            // 健康对照：正常方向归一不变
+            SquadTacticalConfig.setHoldAnchor(10.0F, 20.0F, 0, 3.0F, 4.0F);
+            assertEquals(0.6F, SquadTacticalConfig.getHoldDirX(), 1.0E-5F);
+            assertEquals(0.8F, SquadTacticalConfig.getHoldDirY(), 1.0E-5F);
+        } finally {
+            SquadTacticalConfig.reset();
+        }
+    }
+
+    @Test
     void validValuesParseUnchanged() {
         assertEquals(RulesOfEngagement.HOLD_FIRE, RulesOfEngagement.fromString(" hold_fire ", null));
         assertEquals(RulesOfEngagement.RETURN_FIRE, RulesOfEngagement.fromString("RETURN_FIRE", null));
