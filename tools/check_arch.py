@@ -19,7 +19,12 @@ LUA_STUB = ROOT / "java-src" / "lua-stubs" / "EmberRoutes_Java_Globals.lua"
 # module name may be split with .. concatenation. Every rule below must
 # therefore recognise dot, bracket, colon and concatenated-literal forms
 # plus same-file aliases (local b = EmberRoutesJava), or the bracketed
-# spelling silently bypasses the gate. Dynamic names (variables, calls)
+# spelling silently bypasses the gate. Two more spellings count: the
+# table-call sugar f{...} (registerModule{...} never sees a parenthesis)
+# and taking a banned member as a value instead of calling it in place
+# (local r = EmberRoutesJava.reset; r() / local add = Events.OnTick.Add),
+# plus rawset(t, "disableWorldMenu", v) for the flag write. Dynamic
+# names (variables, calls)
 # and aliases passed in as parameters or across files are not tracked.
 LITERAL_CHAIN = r'"\d+"(?:\s*\.\.\s*"\d+")*'
 LONG_BRACKET_OPEN_RE = re.compile(r"\[(=*)\[")
@@ -222,12 +227,16 @@ def calls_member(clean: str, literals: list[str], global_name: str, member: str)
 
 
 def events_add_call(clean: str, literals: list[str]) -> bool:
-    """Events.<Name>.Add( in dot/bracket/alias forms."""
+    """Events.<Name>.Add referenced in dot/bracket/alias forms.
+
+    A reference counts, not only an immediate call: taking Add as a
+    value (local add = Events.OnTick.Add; add(fn)) registers the same
+    handler while never spelling Add( at the registration site."""
     for base in ["Events", *_aliases(clean, "Events")]:
         name = re.escape(base)
         pattern = (
             rf"\b{name}\s*(?:\.\s*[A-Za-z_]\w*|\[\s*{LITERAL_CHAIN}\s*\])"
-            rf"\s*(?:\.\s*Add\b|\[\s*({LITERAL_CHAIN})\s*\])\s*\("
+            rf"\s*(?:\.\s*Add\b|\[\s*({LITERAL_CHAIN})\s*\])"
         )
         for chain in re.findall(pattern, clean):
             if not chain or _chain_value(chain, literals) == "Add":
@@ -257,6 +266,31 @@ def disable_menu_write(clean: str, literals: list[str]) -> bool:
     for chain in re.findall(rf"\[\s*({LITERAL_CHAIN})\s*\]\s*=(?!=)", clean):
         if _chain_value(chain, literals) == "disableWorldMenu":
             return True
+    # rawset(t, "disableWorldMenu", v) writes the same flag without an
+    # assignment spelling. Only the second argument is the key: the
+    # literal as a value (rawset(t, "x", "disableWorldMenu")) is data.
+    # Arguments are split at top-level commas; string contents are
+    # already placeholders, so depth tracking over (){}[] suffices.
+    for m in re.finditer(r"\brawset\s*\(", clean):
+        args, depth, cur = [], 0, []
+        for ch in clean[m.end():]:
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            if ch == "," and depth == 0:
+                args.append("".join(cur))
+                cur = []
+            else:
+                cur.append(ch)
+        args.append("".join(cur))
+        if len(args) >= 2:
+            key = args[1].strip()
+            if re.fullmatch(LITERAL_CHAIN, key) and \
+                    _chain_value(key, literals) == "disableWorldMenu":
+                return True
     return False
 
 
@@ -292,10 +326,15 @@ def unknown_module_keys(clean: str, literals: list[str]) -> list[str]:
     starts: list[int] = []  # index just past the def table's opening brace
     for base in ["Kernel", *_aliases(clean, "Kernel")]:
         name = re.escape(base)
-        for m in re.finditer(rf"\b{name}\s*[.:]\s*registerModule\s*\(\s*\{{", clean):
+        # Parenthesised and table-call-sugar spellings alike:
+        # registerModule({...}) and registerModule{...} pass the same
+        # def table; the sugar form has no parenthesis to anchor on.
+        for m in re.finditer(
+            rf"\b{name}\s*[.:]\s*registerModule\s*(?:\(\s*)?\{{", clean
+        ):
             starts.append(m.end())
         for m in re.finditer(
-            rf"\b{name}\s*\[\s*({LITERAL_CHAIN})\s*\]\s*\(\s*\{{", clean
+            rf"\b{name}\s*\[\s*({LITERAL_CHAIN})\s*\]\s*(?:\(\s*)?\{{", clean
         ):
             if _chain_value(m.group(1), literals) == "registerModule":
                 starts.append(m.end())
@@ -539,9 +578,12 @@ def check_lua_boundaries(bridge_methods: set[str]) -> list[str]:
             errors.append(f"[compat-leak] {rel} must not call getActivatedMods outside Compat/")
 
         if rel != "shared/EmberRoutes/Kernel.lua":
-            if calls_member(clean, literals, "EmberRoutesJava", "reset"):
+            # Any reference counts, not only an immediate call: taking
+            # reset as a value (local r = EmberRoutesJava.reset; r())
+            # performs the same global reset past a call-only check.
+            if "reset" in bridge_refs(clean, literals):
                 errors.append(
-                    f"[raw-global-reset] {rel} must not call EmberRoutesJava.reset(); use domain-scoped reset*()"
+                    f"[raw-global-reset] {rel} must not reference EmberRoutesJava.reset; use domain-scoped reset*()"
                 )
 
         for key in unknown_module_keys(clean, literals):

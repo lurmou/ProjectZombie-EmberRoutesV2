@@ -86,6 +86,17 @@ class MemberFormsTest(unittest.TestCase):
                 calls_member(clean, literals, "EmberRoutesJava", "reset"), src
             )
 
+    def test_global_reset_reference_forms(self):
+        # Taking reset as a value performs the same global reset once
+        # the alias is called; the boundary rule keys on the reference.
+        for src in [
+            "local r = EmberRoutesJava.reset\nr()",
+            'local r = EmberRoutesJava["reset"]\nr()',
+            'local r = EmberRoutesJava["re" .. "set"]\nr()',
+            "local b = EmberRoutesJava\nlocal r = b.reset\nr()",
+        ]:
+            self.assertEqual(self.refs(src), ["reset"], src)
+
     def test_scoped_reset_is_healthy(self):
         clean, _, literals = lua("EmberRoutesJava.resetWarehouse()")
         self.assertFalse(calls_member(clean, literals, "EmberRoutesJava", "reset"))
@@ -99,6 +110,9 @@ class EventsFormsTest(unittest.TestCase):
             'Events.OnTick["Add"](fn)',
             'Events["On" .. "Tick"]["A" .. "dd"](fn)',
             "local E = Events\nE.OnTick.Add(fn)",
+            # Taking Add as a value registers the same handler.
+            "local add = Events.OnTick.Add\nadd(fn)",
+            'local add = Events["OnTick"]["Add"]\nadd(fn)',
         ]:
             clean, _, literals = lua(src)
             self.assertTrue(events_add_call(clean, literals), src)
@@ -106,6 +120,8 @@ class EventsFormsTest(unittest.TestCase):
     def test_healthy_forms(self):
         for src in [
             "Events.OnTick.Remove(fn)",
+            "local remove = Events.OnTick.Remove",
+            "local ev = Events.OnTick",
             "-- Events.OnTick.Add(fn)",
             'local s = "Events.OnTick.Add(fn)"',
         ]:
@@ -130,10 +146,16 @@ class FlagAndCompatFormsTest(unittest.TestCase):
             "menu.disableWorldMenu = false",
             'menu["disableWorldMenu"] = false',
             'menu["disable" .. "WorldMenu"] = false',
+            'rawset(menu, "disableWorldMenu", false)',
+            'rawset(menu, "disable" .. "WorldMenu", false)',
+            'rawset(getMenu(), "disableWorldMenu", false)',
         ]:
             clean, _, literals = lua(src)
             self.assertTrue(disable_menu_write(clean, literals), src)
         clean, _, literals = lua("if menu.disableWorldMenu == false then end")
+        self.assertFalse(disable_menu_write(clean, literals))
+        # The literal as a rawset *value* is data, not the flag key.
+        clean, _, literals = lua('rawset(menu, "note", "disableWorldMenu")')
         self.assertFalse(disable_menu_write(clean, literals))
 
     def test_compat_leak_forms_and_healthy(self):
@@ -193,6 +215,10 @@ class ModuleLifecycleKeyTest(unittest.TestCase):
             'Kernel["registerModule"]({ id = "s", onInitModData = f })',
             'local K = Kernel\nK.registerModule({ id = "s", onWorldRedy = f })',
             'Kernel.registerModule({ id = "s"; onTeardwon = f })',
+            # Table-call sugar passes the same def table.
+            'Kernel.registerModule{ id = "s", onInitModData = f }',
+            'Kernel["registerModule"]{ id = "s", onInitModData = f }',
+            'local K = Kernel\nK.registerModule{ id = "s", onWorldRedy = f }',
         ]:
             self.assertEqual(len(self.unknown(src)), 1, src)
 
@@ -214,6 +240,8 @@ class ModuleLifecycleKeyTest(unittest.TestCase):
             " repeat x = 1 until x"
             " do local z = 3 end"
             " end })",
+            # Healthy table-call sugar with only dispatched keys.
+            'Kernel.registerModule{ id = "s", onWorldReady = f }',
             # Another registry with its own schema is not Kernel's.
             'Theme.registerModule({ id = "er.x", labelKey = "k", label = "X" })',
             # Comment/string mentions are not registrations.
