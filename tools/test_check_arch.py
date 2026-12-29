@@ -223,5 +223,50 @@ class ModuleLifecycleKeyTest(unittest.TestCase):
             self.assertEqual(self.unknown(src), [], src)
 
 
+class EscapeFormsTest(unittest.TestCase):
+    """Short-string escapes decode to the Lua value (5.1 manual §2.1):
+    a decimal escape spelling a slash or a letter must not bypass the
+    literal-value rules, while an escaped backslash stays a backslash."""
+
+    def test_decimal_escape_every_rule(self):
+        # \47 is '/', \69 is 'E'.
+        for src in [
+            'local m = require("EmberRoutes\\47UI\\47Foo")',
+            'local m = require("EmberRoutes\\047UI/Foo")',
+            'local m = require("\\69mberRoutes/UI/Foo")',
+        ]:
+            self.assertEqual(lua(src)[1], ["EmberRoutes/UI/Foo"], src)
+        # \83 is 'S', \115 is 's'.
+        clean, _, literals = lua('EmberRoutesJava["no\\83uch"]()')
+        self.assertEqual(
+            member_refs(clean, literals, "EmberRoutesJava"), ["noSuch"]
+        )
+        clean, _, literals = lua('EmberRoutesJava["re\\115et"]()')
+        self.assertTrue(calls_member(clean, literals, "EmberRoutesJava", "reset"))
+        # \84 is 'T', \77 is 'M', \65 is 'A'.
+        clean, _, literals = lua('Events["On\\84ick"].Add(fn)')
+        self.assertTrue(events_add_call(clean, literals))
+        clean, _, literals = lua('menu["disableWorld\\77enu"] = false')
+        self.assertTrue(disable_menu_write(clean, literals))
+        clean, _, literals = lua('local mods = _G["get\\65ctivatedMods"]()')
+        self.assertTrue(compat_leak(clean, literals))
+
+    def test_letter_escapes_decode(self):
+        self.assertEqual(lua('local s = "a\\nb\\tc"')[2], ["a\nb\tc"])
+        self.assertEqual(lua("local s = 'a\\'b'")[2], ["a'b"])
+
+    def test_healthy_forms(self):
+        # An escaped backslash is a literal backslash, not an escape start:
+        # this loads EmberRoutes\47UI/Foo, not the UI domain.
+        self.assertEqual(
+            lua('local m = require("EmberRoutes\\\\47UI/Foo")')[1],
+            ["EmberRoutes\\47UI/Foo"],
+        )
+        # Long strings do not process escapes at all.
+        self.assertEqual(lua(r"local s = [[a\nb]]")[2], [r"a\nb"])
+        # A three-digit escape followed by a digit keeps the digit.
+        self.assertEqual(lua('local s = "\\0471"')[2], ["/1"])
+
+
 if __name__ == "__main__":
     unittest.main()

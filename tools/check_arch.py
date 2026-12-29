@@ -87,6 +87,28 @@ def _long_bracket_end(src: str, start: int) -> tuple[int, str] | None:
     return idx + len(close), src[content_start:idx]
 
 
+# Lua 5.1 short-string escapes (manual §2.1): the C-like letter escapes,
+# a backslash before a real newline, and \ddd decimal (up to three digits).
+# The literal table must hold the decoded value: require("EmberRoutes\47UI")
+# loads EmberRoutes/UI, so keeping the raw "47" silently bypassed every
+# rule that compares literal values (require domains, member names, event
+# names, disableWorldMenu, compat globals, module keys).
+_LUA_ESCAPES = {
+    "a": "\a",
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "\\": "\\",
+    '"': '"',
+    "'": "'",
+    "\n": "\n",
+    "\r": "\n",
+}
+
+
 def scan_lua(src: str) -> tuple[str, list[str], list[str]]:
     """Blank comments and string contents; return (clean, require targets).
 
@@ -116,8 +138,18 @@ def scan_lua(src: str) -> tuple[str, list[str], list[str]]:
             chars: list[str] = []
             while j < n and src[j] != quote and src[j] != "\n":
                 if src[j] == "\\" and j + 1 < n:
-                    chars.append(src[j + 1])
-                    j += 2
+                    esc = src[j + 1]
+                    if "0" <= esc <= "9":
+                        k = j + 1
+                        while k < n and k < j + 4 and "0" <= src[k] <= "9":
+                            k += 1
+                        chars.append(chr(int(src[j + 1 : k]) & 0xFF))
+                        j = k
+                    else:
+                        # Unknown escapes keep the escaped character,
+                        # matching the previous behaviour.
+                        chars.append(_LUA_ESCAPES.get(esc, esc))
+                        j += 2
                 else:
                     chars.append(src[j])
                     j += 1
