@@ -23,7 +23,10 @@ LUA_STUB = ROOT / "java-src" / "lua-stubs" / "EmberRoutes_Java_Globals.lua"
 # table-call sugar f{...} (registerModule{...} never sees a parenthesis)
 # and taking a banned member as a value instead of calling it in place
 # (local r = EmberRoutesJava.reset; r() / local add = Events.OnTick.Add),
-# plus rawset(t, "disableWorldMenu", v) for the flag write. Dynamic
+# plus rawset(t, "disableWorldMenu", v) for the flag write. A parenthesised
+# prefixexp is the same value (§2.5: prefixexp ::= '(' exp ')'), so
+# (EmberRoutesJava).reset / (Events.OnTick).Add / local b = (Kernel) are
+# normalised by _strip_redundant_parens before any rule runs. Dynamic
 # names (variables, calls)
 # and aliases passed in as parameters or across files are not tracked.
 LITERAL_CHAIN = r'"\d+"(?:\s*\.\.\s*"\d+")*'
@@ -114,6 +117,51 @@ _LUA_ESCAPES = {
 }
 
 
+_PAREN_CHAIN_RE = re.compile(
+    r"\(\s*([A-Za-z_]\w*(?:\s*[.:]\s*[A-Za-z_]\w*"
+    r'|\s*\[\s*"\d+"(?:\s*\.\.\s*"\d+")*\s*\])*)\s*\)'
+)
+_LUA_KEYWORDS = frozenset(
+    "and break do else elseif end false for function goto if in local nil "
+    "not or repeat return then true until while".split()
+)
+
+
+def _strip_redundant_parens(clean: str) -> str:
+    """Drop parentheses wrapping a plain name/member chain.
+
+    (EmberRoutesJava).reset, ((Events.OnTick)).Add and local b = (Kernel)
+    are the same values as the unparenthesised spellings, so every rule
+    would need a parenthesised variant otherwise. Parentheses that are a
+    call's argument list are kept: in foo(EmberRoutesJava).reset the
+    receiver is foo's result, not EmberRoutesJava, and stripping would
+    invent a bridge reference. A '(' directly after a non-keyword name,
+    ')' , ']' , '}' or a string placeholder is such a call/index tail;
+    after an operator, separator, '(' or keyword it is grouping.
+    """
+    while True:
+        out: list[str] = []
+        pos = 0
+        changed = False
+        for m in _PAREN_CHAIN_RE.finditer(clean):
+            before = clean[: m.start()].rstrip()
+            prev = re.search(r"[A-Za-z_]\w*$", before)
+            is_call_tail = bool(before) and (
+                before[-1] in ")]}\""
+                or (prev is not None and prev.group(0) not in _LUA_KEYWORDS)
+            )
+            if is_call_tail:
+                continue
+            out.append(clean[pos : m.start()])
+            out.append(f" {m.group(1)} ")
+            pos = m.end()
+            changed = True
+        if not changed:
+            return clean
+        out.append(clean[pos:])
+        clean = "".join(out)
+
+
 def scan_lua(src: str) -> tuple[str, list[str], list[str]]:
     """Blank comments and string contents; return (clean, require targets).
 
@@ -170,7 +218,7 @@ def scan_lua(src: str) -> tuple[str, list[str], list[str]]:
         else:
             out.append(src[i])
             i += 1
-    clean = "".join(out)
+    clean = _strip_redundant_parens("".join(out))
     return clean, require_targets(clean, literals), literals
 
 
@@ -267,11 +315,15 @@ def disable_menu_write(clean: str, literals: list[str]) -> bool:
         if _chain_value(chain, literals) == "disableWorldMenu":
             return True
     # rawset(t, "disableWorldMenu", v) writes the same flag without an
-    # assignment spelling. Only the second argument is the key: the
-    # literal as a value (rawset(t, "x", "disableWorldMenu")) is data.
+    # assignment spelling, as does a same-file alias (local rs = rawset).
+    # Only the second argument is the key: the literal as a value
+    # (rawset(t, "x", "disableWorldMenu")) is data.
     # Arguments are split at top-level commas; string contents are
     # already placeholders, so depth tracking over (){}[] suffices.
-    for m in re.finditer(r"\brawset\s*\(", clean):
+    callees = ["rawset", *_aliases(clean, "rawset")]
+    for m in re.finditer(
+        r"\b(?:" + "|".join(re.escape(c) for c in callees) + r")\s*\(", clean
+    ):
         args, depth, cur = [], 0, []
         for ch in clean[m.end():]:
             if ch in "([{":
@@ -327,14 +379,15 @@ def unknown_module_keys(clean: str, literals: list[str]) -> list[str]:
     for base in ["Kernel", *_aliases(clean, "Kernel")]:
         name = re.escape(base)
         # Parenthesised and table-call-sugar spellings alike:
-        # registerModule({...}) and registerModule{...} pass the same
-        # def table; the sugar form has no parenthesis to anchor on.
+        # registerModule({...}), registerModule(({...})) and
+        # registerModule{...} pass the same def table; the sugar form
+        # has no parenthesis to anchor on.
         for m in re.finditer(
-            rf"\b{name}\s*[.:]\s*registerModule\s*(?:\(\s*)?\{{", clean
+            rf"\b{name}\s*[.:]\s*registerModule\s*(?:\(\s*)*\{{", clean
         ):
             starts.append(m.end())
         for m in re.finditer(
-            rf"\b{name}\s*\[\s*({LITERAL_CHAIN})\s*\]\s*(?:\(\s*)?\{{", clean
+            rf"\b{name}\s*\[\s*({LITERAL_CHAIN})\s*\]\s*(?:\(\s*)*\{{", clean
         ):
             if _chain_value(m.group(1), literals) == "registerModule":
                 starts.append(m.end())
