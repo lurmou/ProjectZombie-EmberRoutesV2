@@ -72,6 +72,78 @@ class ResolveClassTest(unittest.TestCase):
         self.assertEqual(pz.resolve_class(self.conn, "IsoZombie"), "zombie/d/IsoZombie")
 
 
+class InnerClassResolveTest(unittest.TestCase):
+    """Nested classes are stored under JVM internal names (Outer$Inner);
+    the source spelling Outer.Inner and bare simple names must resolve."""
+
+    def setUp(self):
+        self.db = make_db([
+            ("zombie/a/Outer$Inner", "java/lang/Object"),
+            ("zombie/b/Other$Inner", "java/lang/Object"),
+            ("zombie/c/Unique$Only", "java/lang/Object"),
+            ("zombie/e/Top$Mid$Deep", "java/lang/Object"),
+            ("zombie/f/Outer$Patch_Item", "java/lang/Object"),
+            ("zombie/g/MyInner", "java/lang/Object"),
+        ])
+        self.conn = pz.connect_ro(Path(self.db))
+
+    def test_dotted_nested_forms_resolve(self):
+        self.assertEqual(pz.resolve_class(self.conn, "zombie.a.Outer.Inner"),
+                         "zombie/a/Outer$Inner")
+        self.assertEqual(pz.resolve_class(self.conn, "Unique.Only"),
+                         "zombie/c/Unique$Only")
+        self.assertEqual(pz.resolve_class(self.conn, "Top.Mid.Deep"),
+                         "zombie/e/Top$Mid$Deep")
+        self.assertEqual(pz.resolve_class(self.conn, "Mid.Deep"),
+                         "zombie/e/Top$Mid$Deep")
+
+    def test_bare_nested_simple_name_resolves_when_unique(self):
+        self.assertEqual(pz.resolve_class(self.conn, "Only"), "zombie/c/Unique$Only")
+        self.assertEqual(pz.resolve_class(self.conn, "Deep"), "zombie/e/Top$Mid$Deep")
+
+    def test_underscore_in_nested_name_stays_literal(self):
+        self.assertEqual(pz.resolve_class(self.conn, "Outer.Patch_Item"),
+                         "zombie/f/Outer$Patch_Item")
+
+    def test_ambiguous_nested_simple_name_lists_matches(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit):
+                pz.resolve_class(self.conn, "Inner")
+        self.assertIn("Ambiguous", err.getvalue())
+        self.assertIn("zombie/a/Outer$Inner", err.getvalue())
+        self.assertIn("zombie/b/Other$Inner", err.getvalue())
+        # Segment boundary: MyInner is not a match for Inner.
+        self.assertNotIn("MyInner", err.getvalue())
+
+    def test_internal_name_spelling_still_exact(self):
+        self.assertEqual(pz.resolve_class(self.conn, "zombie/c/Unique$Only"),
+                         "zombie/c/Unique$Only")
+        self.assertEqual(pz.resolve_class(self.conn, "Unique$Only"),
+                         "zombie/c/Unique$Only")
+
+    def test_dotted_query_ambiguous_between_package_and_nested(self):
+        db = make_db([
+            ("zombie/a/Outer/Inner", "java/lang/Object"),
+            ("zombie/a/Outer$Inner", "java/lang/Object"),
+        ])
+        conn = pz.connect_ro(Path(db))
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                pz.resolve_class(conn, "zombie.a.Outer.Inner")
+        # The slash spelling is an internal name and stays unambiguous.
+        self.assertEqual(pz.resolve_class(conn, "zombie/a/Outer/Inner"),
+                         "zombie/a/Outer/Inner")
+        self.assertEqual(pz.resolve_class(conn, "zombie/a/Outer$Inner"),
+                         "zombie/a/Outer$Inner")
+
+    def test_empty_query_rejected_not_crash(self):
+        for raw in ("", ".", "/"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    pz.resolve_class(self.conn, raw)
+
+
 class FilterWildcardTest(unittest.TestCase):
     def setUp(self):
         self.db = make_db(
