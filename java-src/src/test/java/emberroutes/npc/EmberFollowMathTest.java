@@ -524,6 +524,37 @@ class EmberFollowMathTest {
         assertEquals(0.0F, heading[1], 1.0E-5F);
     }
 
+    @Test
+    void seedHeadingRejectsInfiniteDirectionInsteadOfLatchingNaN() {
+        // hypot(Inf, 0) = Inf 能过 len > eps 守卫，旧逻辑算出 NaN 航向且
+        // hasHeading 闩死，后续正常播种再也进不来。
+        float[][] bad = {
+            {Float.POSITIVE_INFINITY, 0.0F},
+            {0.0F, Float.NEGATIVE_INFINITY},
+            {Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY},
+            {Float.NaN, 1.0F},
+            {0.0F, 0.0F},
+        };
+        float[] heading = new float[2];
+        for (float[] dir : bad) {
+            EmberLeaderTrail trail = new EmberLeaderTrail();
+            trail.seedHeadingIfUnset(dir[0], dir[1]);
+            assertFalse(trail.getStableHeading(heading),
+                    "bad seed must not latch: " + dir[0] + "," + dir[1]);
+            // 坏播种后正常方向仍可播种（未被闩死）
+            trail.seedHeadingIfUnset(3.0F, 4.0F);
+            assertTrue(trail.getStableHeading(heading));
+            assertEquals(0.6F, heading[0], 1.0E-5F);
+            assertEquals(0.8F, heading[1], 1.0E-5F);
+        }
+        // 健康对照：大有限分量不因 float 强转溢出变成 (0,0)
+        EmberLeaderTrail huge = new EmberLeaderTrail();
+        huge.seedHeadingIfUnset(3.0E38F, 0.0F);
+        assertTrue(huge.getStableHeading(heading));
+        assertEquals(1.0F, heading[0], 1.0E-5F);
+        assertEquals(0.0F, heading[1], 1.0E-5F);
+    }
+
     private static double orient(double ax, double ay, double bx, double by, double cx, double cy) {
         return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     }
