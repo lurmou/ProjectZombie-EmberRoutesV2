@@ -2,6 +2,7 @@
 """Project Zomboid B42 bytecode class hierarchy & call-graph SQLite builder/query tool."""
 import argparse
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -36,13 +37,44 @@ def escape_like_literal(text: str) -> str:
 
 def resolve_class(conn: sqlite3.Connection, raw: str) -> str:
     norm = raw.replace(".", "/").strip("/")
-    exact = conn.execute("SELECT name FROM classes WHERE name = ?", (norm,)).fetchone()
-    if exact:
-        return exact[0]
-    suffix = f"%/{escape_like_literal(norm)}"
-    matches = [r[0] for r in conn.execute(
-        "SELECT name FROM classes WHERE name LIKE ? ESCAPE '\\' ORDER BY name", (suffix,)
+    segments = [s for s in norm.split("/") if s]
+    if not segments:
+        print(f"Class not found: '{raw}'", file=sys.stderr)
+        sys.exit(2)
+    # A dotted query is ambiguous between package segments and nested
+    # classes: the source spelling pkg.Outer.Inner is stored under the
+    # JVM internal name pkg/Outer$Inner (JVMS \u00a74.2), so every trailing
+    # run of segments may be $-joined instead of /-joined. A slash query
+    # is already an internal name and stays exact.
+    variants = ["/".join(segments)]
+    if "/" not in raw:
+        for k in range(2, len(segments) + 1):
+            head, tail = segments[:-k], segments[-k:]
+            variants.append(("/".join(head) + "/" if head else "") + "$".join(tail))
+    exact = [r[0] for r in conn.execute(
+        "SELECT name FROM classes WHERE name IN (%s) ORDER BY name"
+        % ",".join("?" * len(variants)), variants,
     ).fetchall()]
+    if len(exact) == 1:
+        return exact[0]
+    if len(exact) > 1:
+        print(f"Ambiguous class '{raw}', matches:", file=sys.stderr)
+        for m in exact[:20]:
+            print(f"  {m}", file=sys.stderr)
+        sys.exit(2)
+    # Suffix match: each query segment may be preceded by '/' (package)
+    # or '$' (enclosing class), so a bare nested simple name resolves
+    # when unique. LIKE only narrows to names ending in the last
+    # segment (case-insensitive for ASCII, as before); the regex then
+    # enforces segment boundaries so MyInner does not match Inner.
+    boundary = re.compile(
+        r"(?:^|[/$])" + r"[/$]".join(re.escape(s) for s in segments) + r"$",
+        re.IGNORECASE | re.ASCII,
+    )
+    matches = [r[0] for r in conn.execute(
+        "SELECT name FROM classes WHERE name LIKE ? ESCAPE '\\' ORDER BY name",
+        (f"%{escape_like_literal(segments[-1])}",),
+    ).fetchall() if boundary.search(r[0])]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
