@@ -19,7 +19,7 @@ Project Zomboid Build 42 模组，添加真人 NPC、据点仓储和编队随从
 
 ## 要求
 
-- Project Zomboid Build 42.21 或更高
+- Project Zomboid Build 42.22 或更高
 - 前置（加载顺序在前）：ZombieBuddy 2.3.4、[EmberUI](https://github.com/lurmou/ProjectZombie-EmberUI)
 
 ## 安装
