@@ -296,5 +296,74 @@ class EscapeFormsTest(unittest.TestCase):
         self.assertEqual(lua('local s = "\\0471"')[2], ["/1"])
 
 
+class ParenthesisedFormsTest(unittest.TestCase):
+    """A parenthesised prefixexp is the same value (Lua 5.1 §2.5), so
+    (EmberRoutesJava).reset and local b = (Kernel) must not bypass any
+    rule; parentheses that are a call's argument list are not grouping,
+    so foo(EmberRoutesJava).reset stays a call on foo's result."""
+
+    def test_parenthesised_every_rule(self):
+        for src in [
+            'local m = (require)("EmberRoutes/UI/Foo")',
+            'local r = (require)\nlocal m = r("EmberRoutes/UI/Foo")',
+        ]:
+            self.assertEqual(lua(src)[1], ["EmberRoutes/UI/Foo"], src)
+        for src in [
+            "(EmberRoutesJava).reset()",
+            '((EmberRoutesJava))["reset"]()',
+            "(EmberRoutesJava.reset)()",
+            "local b = (EmberRoutesJava)\nb.reset()",
+        ]:
+            clean, _, literals = lua(src)
+            self.assertEqual(
+                member_refs(clean, literals, "EmberRoutesJava"), ["reset"], src
+            )
+        for src in [
+            "(Events).OnTick.Add(fn)",
+            "(Events.OnTick).Add(fn)",
+            "local E = (Events)\nE.OnTick.Add(fn)",
+        ]:
+            clean, _, literals = lua(src)
+            self.assertTrue(events_add_call(clean, literals), src)
+        clean, _, literals = lua("scope:on((Events.OnTick), fn)")
+        self.assertTrue(bypass_hot_event(clean, literals))
+        for src in [
+            '(rawset)(menu, "disableWorldMenu", false)',
+            'local rs = rawset\nrs(menu, "disableWorldMenu", false)',
+            'local rs = (rawset)\nrs(menu, "disableWorldMenu", false)',
+        ]:
+            clean, _, literals = lua(src)
+            self.assertTrue(disable_menu_write(clean, literals), src)
+        for src in [
+            "(Kernel).registerModule{ onInitModData = f }",
+            "(Kernel.registerModule){ onInitModData = f }",
+            "Kernel.registerModule(({ onInitModData = f }))",
+            "local K = (Kernel)\nK.registerModule{ onInitModData = f }",
+        ]:
+            clean, _, literals = lua(src)
+            self.assertEqual(
+                unknown_module_keys(clean, literals), ["onInitModData"], src
+            )
+
+    def test_healthy_forms(self):
+        # The receiver is foo's result, not the argument inside the call.
+        for src in [
+            "foo(EmberRoutesJava).reset()",
+            "foo((EmberRoutesJava)).reset()",
+        ]:
+            clean, _, literals = lua(src)
+            self.assertEqual(
+                member_refs(clean, literals, "EmberRoutesJava"), [], src
+            )
+        clean, _, literals = lua("(Events.OnTick).Remove(fn)")
+        self.assertFalse(events_add_call(clean, literals))
+        clean, _, literals = lua("(Theme).registerModule{ labelKey = 'k' }")
+        self.assertEqual(unknown_module_keys(clean, literals), [])
+        clean, _, literals = lua(
+            'local rs = rawset\nrs(menu, "note", "disableWorldMenu")'
+        )
+        self.assertFalse(disable_menu_write(clean, literals))
+
+
 if __name__ == "__main__":
     unittest.main()
