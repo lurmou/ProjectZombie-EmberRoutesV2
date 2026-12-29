@@ -156,10 +156,13 @@ public final class EmberLeaderTrail {
         if (hasHeading) {
             return;
         }
-        float len = (float) Math.hypot(fx, fy);
-        if (len > 1.0E-3F) {
-            headingX = fx / len;
-            headingY = fy / len;
+        // hypot 对 Inf 分量返回 Inf，len > eps 守卫挡不住：fx/Inf=NaN 会把航向
+        // 毒化且 hasHeading 闩死后续正常播种。len 保持 double 避免大有限分量
+        // (如 3e38) 强转 float 溢出为 Inf 后除出 (0,0) 假航向。
+        double len = Math.hypot(fx, fy);
+        if (len > 1.0E-3 && Double.isFinite(len)) {
+            headingX = (float) (fx / len);
+            headingY = (float) (fy / len);
             hasHeading = true;
         }
     }
