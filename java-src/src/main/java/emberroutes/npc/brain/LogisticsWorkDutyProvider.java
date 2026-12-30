@@ -520,7 +520,7 @@ public final class LogisticsWorkDutyProvider implements WorkDutyProvider {
         double noDamageLimit = SmartItemPicker.computeNoDamageWeightLimit(maxWeight);
         double estHaulWeight = estimateHaulSourceWeight(srcSlot);
         boolean preferBags = !bagSpecs.isEmpty()
-                && !Double.isInfinite(maxWeight)
+                && !SmartItemPicker.isUnlimitedCarry(maxWeight)
                 && (currentEff + estHaulWeight > noDamageLimit + 1.0E-4
                         || currentEff + estHaulWeight > SmartItemPicker.MAIN_INVENTORY_HARD_CAP + 1.0E-4);
         SmartItemPicker.CarryBudget budget = new SmartItemPicker.CarryBudget(
@@ -548,7 +548,7 @@ public final class LogisticsWorkDutyProvider implements WorkDutyProvider {
     }
 
     private static boolean canFitMoreAfterPacking(IsoNPC npc) {
-        if (npc == null || Double.isInfinite(npc.getMaxWeight())) {
+        if (npc == null || SmartItemPicker.isUnlimitedCarry(npc.getMaxWeight())) {
             return true;
         }
         if (getNpcEffectiveWeight(npc) + 0.05 <= SmartItemPicker.MAIN_INVENTORY_HARD_CAP) {
@@ -594,10 +594,10 @@ public final class LogisticsWorkDutyProvider implements WorkDutyProvider {
             return List.of();
         }
         double maxWeight = npc.getMaxWeight();
-        double noDamageLimit = Double.isInfinite(maxWeight)
+        double noDamageLimit = SmartItemPicker.isUnlimitedCarry(maxWeight)
                 ? Double.POSITIVE_INFINITY
                 : SmartItemPicker.computeNoDamageWeightLimit(maxWeight);
-        if (Double.isInfinite(maxWeight)
+        if (SmartItemPicker.isUnlimitedCarry(maxWeight)
                 || (effNow < noDamageLimit && effNow < SmartItemPicker.MAIN_INVENTORY_HARD_CAP - 5.0)
                 || bagSpecs.isEmpty()) {
             if (outAdjustedSpecs != null) {
@@ -877,7 +877,7 @@ public final class LogisticsWorkDutyProvider implements WorkDutyProvider {
         double noDamageLimit = SmartItemPicker.computeNoDamageWeightLimit(maxWeight);
         double estBatchWeight = estimateOrderBatchWeight(task.settlementId, candidateOrders);
         boolean preferBags = !bagSpecs.isEmpty()
-                && !Double.isInfinite(maxWeight)
+                && !SmartItemPicker.isUnlimitedCarry(maxWeight)
                 && (currentEff + estBatchWeight > noDamageLimit + 1.0E-4
                         || currentEff + estBatchWeight > SmartItemPicker.MAIN_INVENTORY_HARD_CAP + 1.0E-4);
         SmartItemPicker.CarryBudget budget = new SmartItemPicker.CarryBudget(
@@ -1351,7 +1351,7 @@ public final class LogisticsWorkDutyProvider implements WorkDutyProvider {
             return;
         }
 
-        if (!plan.bagContainers.isEmpty() && !Double.isInfinite(ctx.npc.getMaxWeight())) {
+        if (!plan.bagContainers.isEmpty() && !SmartItemPicker.isUnlimitedCarry(ctx.npc.getMaxWeight())) {
             double estExtra = estimateOrderBatchWeight(plan.settlementId, matching);
             double noDamageLimit = SmartItemPicker.computeNoDamageWeightLimit(ctx.npc.getMaxWeight());
             if (plan.carryBudget.getEffUsed() + estExtra > noDamageLimit + 1.0E-4
