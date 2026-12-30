@@ -209,6 +209,16 @@ public final class SmartItemPicker {
                 Math.max(0.0, maxWeight * NO_DAMAGE_OVERLOAD_RATIO - NO_DAMAGE_WEIGHT_MARGIN));
     }
 
+    /**
+     * 只有 +Infinity 是「不限负重」哨兵；-Infinity/NaN 是坏上限，按
+     * {@link #computeNoDamageWeightLimit} 的 0 上限口径处理。不要用
+     * {@code Double.isInfinite} 判哨兵，它对负无穷同样为真，会把坏上限
+     * 反转成无限负重。所有哨兵判定统一走这里，避免各调用点口径漂移。
+     */
+    public static boolean isUnlimitedCarry(double maxWeight) {
+        return maxWeight == Double.POSITIVE_INFINITY;
+    }
+
     private static final class BagWorkState {
         final int bagIndex;
         double freeCap;
@@ -246,7 +256,7 @@ public final class SmartItemPicker {
         // 只有 +Infinity 是「不限负重」哨兵（pickItemsForOrder 默认入口传入）；
         // Double.isInfinite 对 -Infinity 同样为真，负无穷是坏上限，必须与 NaN/<=0 一样
         // 落到 computeNoDamageWeightLimit 的 0 上限口径，不能反转成无限负重。
-        if (maxWeight == Double.POSITIVE_INFINITY) {
+        if (isUnlimitedCarry(maxWeight)) {
             List<PlannedLoadAssignment> unlimited = new ArrayList<>(limit);
             for (int i = 0; i < itemWeights.length && unlimited.size() < maxCount; i++) {
                 // 不限负重也不接非有限重量的候选：重量未知/无穷的转移注定被原版拒绝，
@@ -374,7 +384,7 @@ public final class SmartItemPicker {
                 boolean preferBags) {
             this.effUsed = Math.max(0.0, currentEffectiveWeight);
             // 同 planCarryAssignments：只有 +Infinity 是不限负重哨兵，-Infinity 按坏上限处理。
-            this.unlimited = maxWeight == Double.POSITIVE_INFINITY;
+            this.unlimited = isUnlimitedCarry(maxWeight);
             this.noDamageLimit = this.unlimited ? Double.POSITIVE_INFINITY : computeNoDamageWeightLimit(maxWeight);
             this.preferBags = preferBags;
             if (equippedBags != null && !equippedBags.isEmpty()) {
