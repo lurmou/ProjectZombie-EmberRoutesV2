@@ -329,10 +329,16 @@ local function executeImmediateTransfer(op)
     local srcContainer = op.srcContainer
     local destContainer = op.destContainer
     local sourceOwner = op.sourceOwner
-    if not verifyMoveActorsValid(sourceOwner, op.recipientOwner or sourceOwner) then
-        return false
-    end
-    if not srcContainer:contains(item) then return false end
+    -- Revalidate at perform time, not only when the transfer was queued:
+    -- equipped items wait behind an unequip action, so capacity, favourite,
+    -- lock and allowed-item state may have changed since canTransferItem
+    -- first passed (two queued items can each fit alone yet overflow
+    -- together). Adopt the fresh source container too, since unequipping
+    -- may have relocated the item out of the queue-time container.
+    local stillOk, freshSrcContainer = canTransferItem(
+        sourceOwner, op.recipientOwner or sourceOwner, destContainer, item, op.floorMode)
+    if not stillOk or not freshSrcContainer then return false end
+    srcContainer = freshSrcContainer
     if isEquippedItem(sourceOwner, item) then return false end
 
     local dropSq = nil
