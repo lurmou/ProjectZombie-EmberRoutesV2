@@ -243,9 +243,17 @@ public final class SmartItemPicker {
             return Collections.emptyList();
         }
         int limit = Math.min(maxCount, itemWeights.length);
-        if (Double.isInfinite(maxWeight)) {
+        // 只有 +Infinity 是「不限负重」哨兵（pickItemsForOrder 默认入口传入）；
+        // Double.isInfinite 对 -Infinity 同样为真，负无穷是坏上限，必须与 NaN/<=0 一样
+        // 落到 computeNoDamageWeightLimit 的 0 上限口径，不能反转成无限负重。
+        if (maxWeight == Double.POSITIVE_INFINITY) {
             List<PlannedLoadAssignment> unlimited = new ArrayList<>(limit);
-            for (int i = 0; i < limit; i++) {
+            for (int i = 0; i < itemWeights.length && unlimited.size() < maxCount; i++) {
+                // 不限负重也不接非有限重量的候选：重量未知/无穷的转移注定被原版拒绝，
+                // 跳过它继续扫描后面的有限候选，与有限上限路径的口径一致。
+                if (!Double.isFinite(itemWeights[i])) {
+                    continue;
+                }
                 unlimited.add(new PlannedLoadAssignment(i, -1));
             }
             return unlimited;
@@ -365,7 +373,8 @@ public final class SmartItemPicker {
                 List<EquippedBagSpec> equippedBags,
                 boolean preferBags) {
             this.effUsed = Math.max(0.0, currentEffectiveWeight);
-            this.unlimited = Double.isInfinite(maxWeight);
+            // 同 planCarryAssignments：只有 +Infinity 是不限负重哨兵，-Infinity 按坏上限处理。
+            this.unlimited = maxWeight == Double.POSITIVE_INFINITY;
             this.noDamageLimit = this.unlimited ? Double.POSITIVE_INFINITY : computeNoDamageWeightLimit(maxWeight);
             this.preferBags = preferBags;
             if (equippedBags != null && !equippedBags.isEmpty()) {
@@ -396,6 +405,9 @@ public final class SmartItemPicker {
          * 仅查询当前预算是否还能装下指定重量的单件物品（不改变预算状态）。
          */
         public boolean canFit(double rawWeight) {
+            if (!Double.isFinite(rawWeight)) {
+                return false;
+            }
             double w = Math.max(0.05, rawWeight);
             if (unlimited) {
                 return true;
@@ -414,6 +426,9 @@ public final class SmartItemPicker {
          * 若本趟负重已满返回 {@code Integer.MIN_VALUE}。
          */
         public int tryAssign(double rawWeight) {
+            if (!Double.isFinite(rawWeight)) {
+                return Integer.MIN_VALUE;
+            }
             double w = Math.max(0.05, rawWeight);
             if (unlimited) {
                 assignedCount++;
