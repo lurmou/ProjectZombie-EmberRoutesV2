@@ -5,6 +5,7 @@ import zombie.characters.CharacterStat;
 import zombie.entity.ComponentType;
 import zombie.entity.components.fluids.FluidContainer;
 import zombie.inventory.InventoryItem;
+import zombie.inventory.ItemContainer;
 import zombie.inventory.types.DrainableComboItem;
 import zombie.inventory.types.Food;
 
@@ -17,6 +18,7 @@ import zombie.inventory.types.Food;
  */
 public final class DrinkWaterAction extends BaseAction {
     private InventoryItem activeItem;
+    private ItemContainer activeItemContainer;
     private FluidContainer activeContainer;
     private float startRatio;
     private float targetConsumedRatio;
@@ -55,11 +57,14 @@ public final class DrinkWaterAction extends BaseAction {
             return;
         }
         ItemLocation loc = findCleanWaterContainer(targetNpc);
-        if (loc == null || targetNpc.getInventory() == null || !targetNpc.getInventory().contains(loc.item())) {
+        // 同 EatFoodAction：递归查找命中嵌套背包时 contains 必须查命中容器，
+        // 查主物品栏会让背包里的水永远喝不到。
+        if (loc == null || loc.container() == null || !loc.container().contains(loc.item())) {
             failOnStart();
             return;
         }
         this.activeItem = loc.item();
+        this.activeItemContainer = loc.container();
         this.activeContainer = activeItem.getFluidContainer();
         if (this.activeContainer == null || this.activeContainer.isEmpty()) {
             failOnStart();
@@ -137,6 +142,7 @@ public final class DrinkWaterAction extends BaseAction {
                 return false;
             }
             activeItem = loc.item();
+            activeItemContainer = loc.container();
             activeContainer = activeItem.getFluidContainer();
             if (activeContainer == null || activeContainer.isEmpty()) {
                 return false;
@@ -150,7 +156,8 @@ public final class DrinkWaterAction extends BaseAction {
     }
 
     private void updateDrinkStep(IsoNPC npc, float delta01) {
-        if (activeItem == null || activeContainer == null || npc.getInventory() == null || !npc.getInventory().contains(activeItem)) {
+        if (activeItem == null || activeContainer == null
+                || activeItemContainer == null || !activeItemContainer.contains(activeItem)) {
             return;
         }
         float curFilledRatio = activeContainer.getFilledRatio();
