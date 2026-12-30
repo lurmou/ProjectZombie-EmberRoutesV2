@@ -334,6 +334,50 @@ class SettlementTaskAuctioneerTest {
     }
 
     @Test
+    void negativeInfinityMaxWeightIsNotUnlimitedAndNonFiniteItemWeightsAreSkipped() {
+        // 健康形态：+Infinity 是不限负重哨兵，有限重量全部归主物品栏。
+        List<PlannedLoadAssignment> unlimited = SmartItemPicker.planCarryAssignments(
+                new double[]{1.0, 2.0}, 2, 0.0, Double.POSITIVE_INFINITY, List.of());
+        assertEquals(2, unlimited.size());
+        assertEquals(-1, unlimited.get(0).targetBagIndex());
+        assertEquals(-1, unlimited.get(1).targetBagIndex());
+
+        // -Infinity 是坏上限而非哨兵：与 NaN/0 一样只剩首件保底（不越 50 硬上限），
+        // 不能把整单反转成无限负重。
+        for (double badMax : new double[]{Double.NEGATIVE_INFINITY, Double.NaN, 0.0}) {
+            List<PlannedLoadAssignment> plan = SmartItemPicker.planCarryAssignments(
+                    new double[]{1.0, 2.0}, 2, 0.0, badMax, List.of());
+            assertEquals(1, plan.size(), "maxWeight=" + badMax);
+            assertEquals(0, plan.get(0).candidateIndex());
+        }
+
+        // 不限负重也不接非有限重量候选，跳过后继续扫描有限候选补满 maxCount。
+        List<PlannedLoadAssignment> skipped = SmartItemPicker.planCarryAssignments(
+                new double[]{Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 1.0, 2.0},
+                2, 0.0, Double.POSITIVE_INFINITY, List.of());
+        assertEquals(2, skipped.size());
+        assertEquals(3, skipped.get(0).candidateIndex());
+        assertEquals(4, skipped.get(1).candidateIndex());
+
+        // CarryBudget 同口径：-Infinity 不无限，非有限重量不占用预算计数。
+        SmartItemPicker.CarryBudget badBudget =
+                new SmartItemPicker.CarryBudget(0.0, Double.NEGATIVE_INFINITY, List.of(), false);
+        assertEquals(-1, badBudget.tryAssign(1.0));
+        assertEquals(Integer.MIN_VALUE, badBudget.tryAssign(1.0));
+
+        SmartItemPicker.CarryBudget unlimitedBudget =
+                new SmartItemPicker.CarryBudget(0.0, Double.POSITIVE_INFINITY, List.of(), false);
+        for (double badWeight : new double[]{Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            assertFalse(unlimitedBudget.canFit(badWeight));
+            assertEquals(Integer.MIN_VALUE, unlimitedBudget.tryAssign(badWeight));
+        }
+        assertEquals(0, unlimitedBudget.getAssignedCount());
+        assertTrue(unlimitedBudget.canFit(1.0));
+        assertEquals(-1, unlimitedBudget.tryAssign(1.0));
+        assertEquals(1, unlimitedBudget.getAssignedCount());
+    }
+
+    @Test
     void carryBudgetSharesCapacityAcrossMultipleOrdersAndStopsCleanly() {
         List<EquippedBagSpec> bags = List.of(new EquippedBagSpec(0, 15.0, 80, 0.0));
         SmartItemPicker.CarryBudget budget = new SmartItemPicker.CarryBudget(4.0, 12.0, bags, true);
