@@ -4,6 +4,7 @@ import emberroutes.npc.IsoNPC;
 import zombie.characters.CharacterStat;
 import zombie.core.Translator;
 import zombie.inventory.InventoryItem;
+import zombie.inventory.ItemContainer;
 import zombie.inventory.types.Food;
 
 /**
@@ -16,6 +17,7 @@ import zombie.inventory.types.Food;
  */
 public final class EatFoodAction extends BaseAction {
     private Food activeFood;
+    private ItemContainer activeFoodContainer;
     private float targetPercentage = 1.0F;
     private boolean useUtensil;
     private String eatSound;
@@ -64,14 +66,17 @@ public final class EatFoodAction extends BaseAction {
             return;
         }
         ItemLocation loc = findBestEdibleFood(targetNpc);
+        // 递归查找可能命中嵌套背包：contains 只查直属物品，必须用查找命中的
+        // 容器校验，用主物品栏校验会把背包里的食物全部挡在动作开始前。
         if (loc == null
                 || !(loc.item() instanceof Food food)
-                || targetNpc.getInventory() == null
-                || !targetNpc.getInventory().contains(food)) {
+                || loc.container() == null
+                || !loc.container().contains(food)) {
             failOnStart();
             return;
         }
         this.activeFood = food;
+        this.activeFoodContainer = loc.container();
         float curHunger = npc.getStats() != null ? npc.getStats().get(CharacterStat.HUNGER) : ctx.hunger;
         float absHung = Math.max(0.05F, Math.abs(food.getHungChange()));
         this.targetPercentage = Math.min(1.0F, Math.max(0.25F, curHunger / absHung));
@@ -171,9 +176,14 @@ public final class EatFoodAction extends BaseAction {
                 return false;
             }
             food = fallback;
+            this.activeFood = food;
+            this.activeFoodContainer = loc.container();
             float curHunger = npc.getStats() != null ? npc.getStats().get(CharacterStat.HUNGER) : ctx.hunger;
             float absHung = Math.max(0.05F, Math.abs(food.getHungChange()));
             this.targetPercentage = Math.min(1.0F, Math.max(0.25F, curHunger / absHung));
+        }
+        if (this.activeFoodContainer == null || !this.activeFoodContainer.contains(food)) {
+            return false;
         }
         return npc.Eat(food, this.targetPercentage, this.useUtensil);
     }
@@ -181,7 +191,8 @@ public final class EatFoodAction extends BaseAction {
     @Override
     protected void onInterrupt(BrainContext ctx, String reason) {
         IsoNPC npc = ctx != null ? ctx.npc : null;
-        if (npc == null || npc.isDead() || activeFood == null) {
+        if (npc == null || npc.isDead() || activeFood == null
+                || activeFoodContainer == null || !activeFoodContainer.contains(activeFood)) {
             return;
         }
         float progress = getProgress01();
