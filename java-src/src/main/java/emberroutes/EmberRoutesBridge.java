@@ -161,12 +161,14 @@ public final class EmberRoutesBridge {
         if (flatRects != null) {
             List<int[]> raw = new ArrayList<>();
             int len = flatRects.len();
-            for (int i = 1; i + 3 <= len; i += 4) {
+            for (int i = 1; i + 3 <= Math.min(len, TerritoryContour.MAX_TERRITORY_RECTS * 4); i += 4) {
                 int rx = toInt(flatRects.rawget(Double.valueOf(i)));
                 int ry = toInt(flatRects.rawget(Double.valueOf(i + 1)));
                 int rw = toInt(flatRects.rawget(Double.valueOf(i + 2)));
                 int rh = toInt(flatRects.rawget(Double.valueOf(i + 3)));
-                if (rw > 0 && rh > 0) raw.add(new int[]{rx, ry, rw, rh});
+                if (TerritoryContour.isRawRectWithinLimits(rw, rh)) {
+                    raw.add(new int[]{rx, ry, rw, rh});
+                }
             }
             List<int[]> disjoint = TerritoryContour.normalizeDisjoint(raw);
             for (int ri = 0; ri < disjoint.size(); ri++) {

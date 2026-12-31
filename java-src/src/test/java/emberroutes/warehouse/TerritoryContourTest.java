@@ -124,4 +124,24 @@ class TerritoryContourTest {
         }
         assertFillExactAndSeamless(raw);
     }
+
+    @Test
+    void rawRectLimitsMatchLuaGeometryCaps() {
+        // 健康形态：合法边长（含上限本身）通过
+        assertTrue(TerritoryContour.isRawRectWithinLimits(1, 1));
+        assertTrue(TerritoryContour.isRawRectWithinLimits(128, 128));
+        assertTrue(TerritoryContour.isRawRectWithinLimits(128, 1));
+        // 坏形态：超上限边长、零、负数一律拒绝（与 Lua Geometry.valid 同口径）
+        assertFalse(TerritoryContour.isRawRectWithinLimits(129, 1));
+        assertFalse(TerritoryContour.isRawRectWithinLimits(1, 129));
+        assertFalse(TerritoryContour.isRawRectWithinLimits(100000, 100000));
+        assertFalse(TerritoryContour.isRawRectWithinLimits(0, 5));
+        assertFalse(TerritoryContour.isRawRectWithinLimits(5, 0));
+        assertFalse(TerritoryContour.isRawRectWithinLimits(-3, 5));
+        assertFalse(TerritoryContour.isRawRectWithinLimits(5, -3));
+        // 数量上限与 Lua MAX_AREAS 同口径；预览上限更宽但仍有界
+        assertEquals(128, TerritoryContour.MAX_TERRITORY_RECTS);
+        assertEquals(128, TerritoryContour.MAX_RECT_SIDE);
+        assertTrue(TerritoryContour.MAX_PREVIEW_RECTS > TerritoryContour.MAX_TERRITORY_RECTS);
+    }
 }
