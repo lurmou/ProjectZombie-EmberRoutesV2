@@ -308,7 +308,18 @@ public final class CombatLocomotionSolver {
     /** 平滑更新举架（isAiming）迟滞门控，杜绝因硬直/敌数瞬间变化造成的举架↔收架乒乓。 */
     public static boolean updateAimStanceHysteresis(
             CombatMoveState state, float distToTarget, float enterStanceDist, double nowSim) {
-        float enterDist = Math.max(1.95F, enterStanceDist);
+        // 非有限时钟/距离不写状态：nowSim=NaN 写入 aimStanceChangedSim 后
+        // 退出驻留判定恒假，举架永久卡死；enterStanceDist=NaN 时
+        // Math.max(1.95F, NaN) 为 NaN（Java Math.max 传播 NaN），永不进架。
+        if (!Double.isFinite(nowSim) || Float.isNaN(distToTarget)) {
+            return state.aimStanceActive;
+        }
+        if (!Double.isFinite(state.aimStanceChangedSim)) {
+            state.aimStanceChangedSim = -10.0;
+        }
+        float enterDist = Float.isFinite(enterStanceDist)
+                ? Math.max(1.95F, enterStanceDist)
+                : 1.95F;
         float exitDist = enterDist + STANCE_HYSTERESIS_TILES;
         if (!state.aimStanceActive) {
             if (distToTarget <= enterDist) {
@@ -442,13 +453,17 @@ public final class CombatLocomotionSolver {
             boolean sprinter,
             float closingSpeed,
             boolean currentlyAiming) {
+        // NaN 输入按 0 处理，保住文档承诺的 [1.30, 3.50] 返回范围：
+        // Math.max/min 传播 NaN，任一 NaN 都会让钳位结果为 NaN。
+        float range = Float.isNaN(reliableRange) ? 0.0F : reliableRange;
+        float closing = Float.isNaN(closingSpeed) ? 0.0F : closingSpeed;
         float d;
         if (!groundAttackable && !vulnerable) {
-            d = reliableRange + 0.65F + Math.min(0.90F, Math.max(0.0F, closingSpeed) * 0.75F);
+            d = range + 0.65F + Math.min(0.90F, Math.max(0.0F, closing) * 0.75F);
             if (attackingMe) {
                 d = Math.max(d, 3.00F);
             }
-            if (sprinter && closingSpeed > 0.0F) {
+            if (sprinter && closing > 0.0F) {
                 d = Math.max(d, 3.20F);
             }
             if (nearbyEnemies >= 2) {
@@ -458,7 +473,7 @@ public final class CombatLocomotionSolver {
                 d = Math.max(d, 3.10F);
             }
         } else {
-            d = reliableRange + 0.40F;
+            d = range + 0.40F;
         }
         if (currentlyAiming) {
             d += 0.35F;
@@ -468,7 +483,7 @@ public final class CombatLocomotionSolver {
 
     private static float frameRetention(float base60Fps, double dtSec) {
         float clamped = Math.max(0.0F, Math.min(1.0F, base60Fps));
-        if (dtSec <= 0.0) {
+        if (!(dtSec > 0.0)) { // NaN 与 <=0 同样回退，Math.pow(base, NaN) 为 NaN
             return clamped;
         }
         return (float) Math.pow(clamped, dtSec * 60.0);
@@ -539,6 +554,30 @@ public final class CombatLocomotionSolver {
             float dtSim,
             MoveCommand out) {
         out.reset();
+        // 非有限核心输入整帧丢弃且不写持久状态：单帧 Inf/NaN 坐标、槽位或
+        // 间距参数会把 NaN 写进 estVel/outVel 低通，之后每帧健康输入也无法自愈。
+        if (!Float.isFinite(selfX) || !Float.isFinite(selfY)
+                || !Float.isFinite(targetX) || !Float.isFinite(targetY)
+                || !Float.isFinite(slotX) || !Float.isFinite(slotY)
+                || !Float.isFinite(idealMin) || !Float.isFinite(idealMax)
+                || !Float.isFinite(cooldownMin) || !Float.isFinite(cooldownMax)
+                || !Float.isFinite(stanceBaseDist) || !Double.isFinite(nowSim)) {
+            out.aimStrafe = state.aimStanceActive || performingSwing;
+            return;
+        }
+        // 已被毒化的低通状态自愈（坏值可能经其他路径写入）
+        if (!Float.isFinite(state.estVelX) || !Float.isFinite(state.estVelY)) {
+            state.estVelX = 0.0F;
+            state.estVelY = 0.0F;
+            state.prevTargetX = Float.NaN;
+            state.prevTargetY = Float.NaN;
+            state.lastTargetSampleSim = -1.0;
+        }
+        if (!Float.isFinite(state.outVelX) || !Float.isFinite(state.outVelY)) {
+            state.outVelX = 0.0F;
+            state.outVelY = 0.0F;
+            state.lastOutSampleSim = -1.0;
+        }
         float toTgtX = targetX - selfX;
         float toTgtY = targetY - selfY;
         float dist = (float) Math.hypot(toTgtX, toTgtY);
@@ -736,6 +775,13 @@ public final class CombatLocomotionSolver {
             wallAvoid9(selfX, selfY, selfZ, vecX / rawMag, vecY / rawMag, rawMag, probe, state.wallScratch);
             vecX = state.wallScratch[0];
             vecY = state.wallScratch[1];
+        }
+
+        // 辅助输入（守卫法线、走廊推力等）带入的非有限分量在此截断，
+        // 绝不写进输出低通。
+        if (!Float.isFinite(vecX) || !Float.isFinite(vecY)) {
+            vecX = 0.0F;
+            vecY = 0.0F;
         }
 
         // 6. 帧率无关输出低通滤波 + <0.15 噪声截断

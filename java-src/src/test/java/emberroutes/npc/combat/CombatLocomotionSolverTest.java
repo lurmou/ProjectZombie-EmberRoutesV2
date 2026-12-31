@@ -299,4 +299,102 @@ class CombatLocomotionSolverTest {
         assertTrue(cmd.runGear, "NPC >1.35m from side slot should run/jog to flank");
         assertTrue(cmd.dirY > 0.30F, "NPC should steer laterally toward side slot rather than pushing into ally's back, dirY=" + cmd.dirY);
     }
+
+    private static void meleeStep(
+            CombatLocomotionSolver.CombatMoveState state,
+            CombatLocomotionSolver.MoveCommand cmd,
+            float targetX,
+            float slotX,
+            float idealMin,
+            float idealMax,
+            double nowSim,
+            float dtSim) {
+        int standing = CombatTargetState.FLAG_VALID | CombatTargetState.FLAG_STANDING;
+        CombatLocomotionSolver.computeMeleeStep(
+                state, null, "npc_finite",
+                0.0F, 0.0F, 0,
+                1, targetX, 0.0F, standing,
+                slotX, 0.0F,
+                idealMin, idealMax, 1.50F, 1.90F,
+                false, false, 2.00F,
+                null, null, 0,
+                false, 0.0F, 0.0F, 0.0F,
+                null, null, nowSim, dtSim, cmd);
+    }
+
+    private static void assertRecoversAfterBadFrame(
+            float badTargetX, float badSlotX, float badIdealMin, float badIdealMax) {
+        CombatLocomotionSolver.CombatMoveState state = new CombatLocomotionSolver.CombatMoveState();
+        CombatLocomotionSolver.MoveCommand cmd = new CombatLocomotionSolver.MoveCommand();
+        meleeStep(state, cmd, 5.0F, 5.0F, 0.80F, 1.00F, 10.0, 0.05F);
+        assertTrue(cmd.wantMove && cmd.dirX > 0.5F, "Healthy frame must advance toward target");
+
+        meleeStep(state, cmd, badTargetX, badSlotX, badIdealMin, badIdealMax, 10.05, 0.05F);
+        assertFalse(cmd.wantMove, "Non-finite frame must not emit a move command");
+        assertTrue(Float.isFinite(cmd.dirX) && Float.isFinite(cmd.dirY),
+                "Non-finite frame must not emit a NaN direction");
+
+        meleeStep(state, cmd, 5.0F, 5.0F, 0.80F, 1.00F, 10.10, 0.05F);
+        meleeStep(state, cmd, 5.0F, 5.0F, 0.80F, 1.00F, 10.15, 0.05F);
+        assertTrue(cmd.wantMove && cmd.dirX > 0.5F,
+                "Healthy frames after a bad frame must move again, dirX=" + cmd.dirX);
+        assertTrue(Float.isFinite(state.estVelX) && Float.isFinite(state.estVelY),
+                "Target velocity filter must stay finite");
+        assertTrue(Float.isFinite(state.outVelX) && Float.isFinite(state.outVelY),
+                "Output filter must stay finite");
+    }
+
+    @Test
+    void nonFiniteFramesDoNotPoisonMeleeFilters() {
+        assertRecoversAfterBadFrame(Float.POSITIVE_INFINITY, 5.0F, 0.80F, 1.00F);
+        assertRecoversAfterBadFrame(Float.NaN, Float.NaN, 0.80F, 1.00F);
+        assertRecoversAfterBadFrame(5.0F, Float.POSITIVE_INFINITY, 0.80F, 1.00F);
+        assertRecoversAfterBadFrame(5.0F, 5.0F, Float.NaN, Float.NaN);
+    }
+
+    @Test
+    void nanDtFirstFrameStillMovesFinite() {
+        CombatLocomotionSolver.CombatMoveState state = new CombatLocomotionSolver.CombatMoveState();
+        CombatLocomotionSolver.MoveCommand cmd = new CombatLocomotionSolver.MoveCommand();
+        meleeStep(state, cmd, 5.0F, 5.0F, 0.80F, 1.00F, 10.0, Float.NaN);
+        assertTrue(cmd.wantMove, "NaN dt must fall back, not poison the output filter");
+        assertTrue(Float.isFinite(cmd.dirX) && cmd.dirX > 0.5F, "dirX=" + cmd.dirX);
+    }
+
+    @Test
+    void nanClockDoesNotLatchAimStance() {
+        CombatLocomotionSolver.CombatMoveState state = new CombatLocomotionSolver.CombatMoveState();
+        CombatLocomotionSolver.MoveCommand cmd = new CombatLocomotionSolver.MoveCommand();
+        meleeStep(state, cmd, 1.50F, 0.60F, 0.80F, 1.00F, Double.NaN, 0.05F);
+        assertFalse(state.aimStanceActive, "NaN clock frame must not enter aim stance");
+        assertTrue(Double.isFinite(state.aimStanceChangedSim),
+                "aimStanceChangedSim must stay finite");
+
+        meleeStep(state, cmd, 1.50F, 0.60F, 0.80F, 1.00F, 10.0, 0.05F);
+        assertTrue(cmd.aimStrafe, "Healthy close frame must enter aim stance");
+        meleeStep(state, cmd, 5.0F, 0.60F, 0.80F, 1.00F, 10.70, 0.05F);
+        assertFalse(cmd.aimStrafe, "Aim stance must exit after dwell when target is far");
+    }
+
+    @Test
+    void dynamicStanceDistStaysInDocumentedRangeForNaN() {
+        assertEquals(1.65F, CombatLocomotionSolver.computeDynamicStanceDist(
+                1.00F, 0, false, false, false, false, 0.0F, false), 1.0E-6F);
+        assertEquals(1.30F, CombatLocomotionSolver.computeDynamicStanceDist(
+                Float.NaN, 0, false, false, false, false, 0.0F, false), 1.0E-6F);
+        assertEquals(1.65F, CombatLocomotionSolver.computeDynamicStanceDist(
+                1.00F, 0, false, false, false, false, Float.NaN, false), 1.0E-6F);
+    }
+
+    @Test
+    void prePoisonedFiltersHealOnHealthyFrame() {
+        CombatLocomotionSolver.CombatMoveState state = new CombatLocomotionSolver.CombatMoveState();
+        state.estVelX = Float.NaN;
+        state.outVelX = Float.NaN;
+        CombatLocomotionSolver.MoveCommand cmd = new CombatLocomotionSolver.MoveCommand();
+        meleeStep(state, cmd, 5.0F, 5.0F, 0.80F, 1.00F, 10.0, 0.05F);
+        assertTrue(cmd.wantMove && Float.isFinite(cmd.dirX) && cmd.dirX > 0.5F,
+                "Poisoned filters must heal on the next healthy frame, dirX=" + cmd.dirX);
+        assertTrue(Float.isFinite(state.estVelX) && Float.isFinite(state.outVelX));
+    }
 }
