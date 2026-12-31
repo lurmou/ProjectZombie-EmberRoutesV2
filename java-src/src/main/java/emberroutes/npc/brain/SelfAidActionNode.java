@@ -117,6 +117,9 @@ public final class SelfAidActionNode extends StateNode {
             return false;
         }
         if (mode == Mode.SINGLE) {
+            if (hasUnprocessedCompletion()) {
+                return true;
+            }
             if (phase == Phase.REPACKING && transferAction != null && transferAction.isRunning()) {
                 return true;
             }
@@ -125,6 +128,9 @@ public final class SelfAidActionNode extends StateNode {
         if (ctx.npc.getVehicle() != null || (threatNearbyGuard != null && threatNearbyGuard.test(ctx))) {
             return false;
         }
+        if (hasUnprocessedCompletion()) {
+            return true;
+        }
         if (phase == Phase.UNPACKING || phase == Phase.REPACKING) {
             return transferAction != null && transferAction.isRunning();
         }
@@ -132,6 +138,23 @@ public final class SelfAidActionNode extends StateNode {
             return aidAction != null && aidAction.isRunning();
         }
         return pickFieldKind(ctx.npc) != FieldKind.NONE;
+    }
+
+    /**
+     * 动作已结束但完成处理尚未在 {@code onTick} 中跑过。引擎在 perform/stop 回调里
+     * 把状态翻到 COMPLETED/FAILED（不在脑 tick 内），而 {@code StateTreeRunner} Phase 2
+     * 先于 Phase 3 用 {@code canContinue} 解析目标路径：只认「运行中」会让节点在完成
+     * 处理（进入执行阶段、归还背包、失败标记）跑到之前就被退出并重置状态，
+     * 从背包掏出的物品永远不会被放回去。已结束动作必须再留一帧给 {@code onTick} 收口。
+     */
+    private boolean hasUnprocessedCompletion() {
+        if (phase == Phase.UNPACKING || phase == Phase.REPACKING) {
+            return transferAction != null && !transferAction.isRunning();
+        }
+        if (phase == Phase.EXECUTING) {
+            return aidAction != null && !aidAction.isRunning();
+        }
+        return false;
     }
 
     @Override
