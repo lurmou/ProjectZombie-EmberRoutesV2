@@ -39,9 +39,17 @@ public final class MeleeTargetSelector {
     private MeleeTargetSelector() {}
 
     public static int angleToAzimuthIndex(double angleRad) {
-        double norm = angleRad;
-        while (norm < 0.0) norm += Math.PI * 2.0;
-        while (norm >= Math.PI * 2.0) norm -= Math.PI * 2.0;
+        // 逐圈 while 加减 2π 对 ±Infinity 永不退出（主线程挂死），对大有限角
+        // （如 1e12）也要上千亿次迭代；改取余一步到位，与 NpcVirtualAim
+        // .normalizeRadians 同口径。非有限角没有方向可言，落 0 号扇区
+        // （与旧代码对 NaN 的结果一致：Math.round(NaN) 为 0）。
+        if (!Double.isFinite(angleRad)) {
+            return 0;
+        }
+        double norm = angleRad % (Math.PI * 2.0);
+        if (norm < 0.0) {
+            norm += Math.PI * 2.0;
+        }
         return Math.floorMod((int) Math.round(norm / (Math.PI * 0.25)), NUM_SLOTS);
     }
 
