@@ -19,7 +19,25 @@ import java.util.TreeSet;
  * </ol>
  */
 public final class TerritoryContour {
+    /**
+     * Java 侧扁平矩形入口的硬上限，与 Lua SettlementGeometry 的
+     * MAX_AREAS / MAX_SIDE 同口径。Lua 的 toFlatRects 只过滤单矩形
+     * 合法性、不封顶数量，存档修复路径的 areas 数量也不受 commit 的
+     * MAX_AREAS 门约束；若 Java 入口照单全收，坏存档里上万个合法边长
+     * 矩形会让 inspectAreasEnclosure 的逐格循环与领地扫描无界增长。
+     * 编辑预览是提交前的瞬态（可暂时超过 MAX_AREAS，commit 时才拒绝），
+     * 单独给更宽的预览上限，但仍须有界。
+     */
+    public static final int MAX_TERRITORY_RECTS = 128;
+    public static final int MAX_PREVIEW_RECTS = 512;
+    public static final int MAX_RECT_SIDE = 128;
+
     private TerritoryContour() {}
+
+    /** 单个原始矩形边长是否在领地合法范围内（与 Lua Geometry.valid 同口径）。 */
+    public static boolean isRawRectWithinLimits(int w, int h) {
+        return w > 0 && h > 0 && w <= MAX_RECT_SIDE && h <= MAX_RECT_SIDE;
+    }
 
     private static final Comparator<int[]> INTERVAL_CMP = (a, b) -> {
         int c = Integer.compare(a[0], b[0]);

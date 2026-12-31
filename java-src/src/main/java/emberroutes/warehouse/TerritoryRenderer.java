@@ -182,12 +182,12 @@ public final class TerritoryRenderer {
         List<int[]> rects = new ArrayList<>();
         if (flatPreviewRects != null) {
             int len = flatPreviewRects.len();
-            for (int i = 1; i + 3 <= len; i += 4) {
+            for (int i = 1; i + 3 <= Math.min(len, TerritoryContour.MAX_PREVIEW_RECTS * 4); i += 4) {
                 int rx = toInt(flatPreviewRects.rawget(Double.valueOf(i)));
                 int ry = toInt(flatPreviewRects.rawget(Double.valueOf(i + 1)));
                 int rw = toInt(flatPreviewRects.rawget(Double.valueOf(i + 2)));
                 int rh = toInt(flatPreviewRects.rawget(Double.valueOf(i + 3)));
-                if (rw > 0 && rh > 0) {
+                if (TerritoryContour.isRawRectWithinLimits(rw, rh)) {
                     rects.add(new int[]{rx, ry, rw, rh});
                 }
             }
