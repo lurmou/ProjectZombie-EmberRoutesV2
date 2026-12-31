@@ -555,6 +555,7 @@ public final class NpcPostureController {
                 npc.getLocomotion().stop(npc);
                 clearActiveFields();
                 state = PostureState.STANDING;
+                executePendingContinuation(npc);
                 return true;
             }
             case ENTERING_SEAT -> {
@@ -562,6 +563,7 @@ public final class NpcPostureController {
                 if (!eventFired && !npc.isSittingOnFurniture()) {
                     clearActiveFields();
                     state = PostureState.STANDING;
+                    executePendingContinuation(npc);
                 } else {
                     if (urgent) {
                         npc.setVariable("getUpQuick", true);
@@ -588,6 +590,7 @@ public final class NpcPostureController {
                 if (!eventFired && !npc.isOnBed() && !sleepInSitState) {
                     clearActiveFields();
                     state = PostureState.STANDING;
+                    executePendingContinuation(npc);
                 } else if (enterBedFromSit && sleepInSitState) {
                     this.standUpAfterSitBridge = true;
                     this.urgentAfterSitBridge = urgent;
@@ -1250,6 +1253,7 @@ public final class NpcPostureController {
         DebugLog.log(String.format(Locale.US,
                 "[EmberRoutes][POSTURE_DIAG] STANDUP_DONE npc=%s reason=%s pos=(%.2f,%.2f,%.1f)",
                 npc.getNpcId(), reason, npc.getX(), npc.getY(), npc.getZ()));
+        executePendingContinuation(npc);
     }
 
     public void forceImmediateReset(IsoNPC npc, String reason, boolean clearPending) {
