@@ -396,6 +396,8 @@ public final class SettlementBrainBuilder {
         private boolean moveIssued;
         private BaseAction.ItemLocation targetLoc;
         private BatchContainerTransferAction transferAction;
+        /** 暂时性归还失败后的重试冷却（sim 秒）：保留来源戳，冷却期内先做其他工作。 */
+        private double retryAfterSim;
 
         ReturnToolNode() {
             super("RETURN_BORROWED_TOOL", null, null, 0.0, true);
@@ -403,7 +405,15 @@ public final class SettlementBrainBuilder {
 
         @Override
         public boolean canEnter(BrainContext ctx) {
-            return ctx.hasBorrowedTool && ctx.npc != null;
+            return ctx.hasBorrowedTool && ctx.npc != null && ctx.simTime >= retryAfterSim;
+        }
+
+        /** 暂时性失败（容器满/不可达/转移未完成）：保留来源戳，冷却后重试，不清戳放弃归还。 */
+        private void deferRetry(BrainContext ctx) {
+            retryAfterSim = ctx.simTime + 30.0;
+            hasTarget = false;
+            ctx.hasBorrowedTool = ctx.npc != null
+                    && ReturnToolAction.findBorrowedTool(ctx.npc) != null;
         }
 
         @Override
@@ -480,12 +490,17 @@ public final class SettlementBrainBuilder {
                     boolean canDepositDirectly = targetSq != null
                             && SmartObjectRegistry.canReachSquare(npc.getCurrentSquare(), targetSq)
                             && distToContainer <= 1.50;
-                    if (canDepositDirectly) {
-                        ReturnToolAction.tryDepositToSourceSquare(npc, targetLoc, targetX, targetY, targetZ);
+                    this.transferAction = null;
+                    if (canDepositDirectly
+                            && ReturnToolAction.tryDepositToSourceSquare(
+                                            npc, targetLoc, targetX, targetY, targetZ)
+                                    != ReturnToolAction.DepositResult.RETRY_LATER) {
+                        ctx.hasBorrowedTool = (ReturnToolAction.findBorrowedTool(npc) != null);
+                        hasTarget = ctx.hasBorrowedTool;
+                    } else {
+                        deferRetry(ctx);
                     }
-                    if (targetLoc.item() != null && targetLoc.item().hasModData()) {
-                        targetLoc.item().getModData().rawset(ReturnToolAction.MODDATA_BORROWED_FROM_KEY, null);
-                    }
+                    return;
                 }
                 this.transferAction = null;
                 ctx.hasBorrowedTool = (ReturnToolAction.findBorrowedTool(npc) != null);
@@ -528,20 +543,18 @@ public final class SettlementBrainBuilder {
                     this.transferAction.start(ctx);
                     return;
                 }
-                ReturnToolAction.tryDepositToSourceSquare(npc, targetLoc, targetX, targetY, targetZ);
-                if (targetLoc.item() != null && targetLoc.item().hasModData()) {
-                    targetLoc.item().getModData().rawset(ReturnToolAction.MODDATA_BORROWED_FROM_KEY, null);
+                if (ReturnToolAction.tryDepositToSourceSquare(npc, targetLoc, targetX, targetY, targetZ)
+                        == ReturnToolAction.DepositResult.RETRY_LATER) {
+                    deferRetry(ctx);
+                } else {
+                    ctx.hasBorrowedTool = (ReturnToolAction.findBorrowedTool(npc) != null);
+                    hasTarget = ctx.hasBorrowedTool;
                 }
-                ctx.hasBorrowedTool = (ReturnToolAction.findBorrowedTool(npc) != null);
-                hasTarget = ctx.hasBorrowedTool;
                 return;
             }
             if (settled) {
-                if (targetLoc.item() != null && targetLoc.item().hasModData()) {
-                    targetLoc.item().getModData().rawset(ReturnToolAction.MODDATA_BORROWED_FROM_KEY, null);
-                }
-                ctx.hasBorrowedTool = (ReturnToolAction.findBorrowedTool(npc) != null);
-                hasTarget = ctx.hasBorrowedTool;
+                // 到不了来源格可能是暂时阻挡：保留来源戳冷却重试，不放弃归还
+                deferRetry(ctx);
                 return;
             }
             if (!moveIssued) {
