@@ -721,7 +721,43 @@ public final class WarehouseFastIndex {
         final TreeMap<String, Integer> tagCounts = new TreeMap<>();
         int loaded, unloaded, privateCount;
         int totalItems, loadedItems, usableItems, degradedItems, fullCount;
+        // 有限部分之和；+Infinity 贡献单独计数。增量账本不能把 Inf 写进
+        // 运行总和：移除时 Inf - Inf = NaN，此后总账永久 NaN 无法自愈。
         double totalCapacity, totalUsedWeight;
+        int infiniteCapacityCount;
+        int infiniteUsedWeightCount;
+
+        double totalCapacityValue() {
+            return infiniteCapacityCount > 0
+                    ? Double.POSITIVE_INFINITY
+                    : totalCapacity;
+        }
+
+        double totalUsedWeightValue() {
+            return infiniteUsedWeightCount > 0
+                    ? Double.POSITIVE_INFINITY
+                    : totalUsedWeight;
+        }
+
+        // delta 只接受已清洗的贡献值（见 sanitizeCapacity/sanitizeUsedWeight）：
+        // +Inf 计数、有限正值入有限和，其余（NaN/-Inf/负值若从别的路径漏入）
+        // 按 0 处理，绝不进运行总和毒化总账。add/subtract 共用同一口径，
+        // 保证任一贡献的加入与移除严格互逆。
+        private void applyCapacityDelta(double capacity, int sign) {
+            if (capacity == Double.POSITIVE_INFINITY) {
+                infiniteCapacityCount += sign;
+            } else if (Double.isFinite(capacity) && capacity > 0) {
+                totalCapacity += sign * capacity;
+            }
+        }
+
+        private void applyUsedWeightDelta(double usedWeight, int sign) {
+            if (usedWeight == Double.POSITIVE_INFINITY) {
+                infiniteUsedWeightCount += sign;
+            } else if (Double.isFinite(usedWeight) && usedWeight > 0) {
+                totalUsedWeight += sign * usedWeight;
+            }
+        }
 
         private static void bump(TreeMap<String, Integer> map, String key, int delta) {
             Integer old = map.get(key);
@@ -749,8 +785,8 @@ public final class WarehouseFastIndex {
             totalItems -= c.count;
             usableItems -= c.usableCount;
             degradedItems -= c.degradedCount;
-            totalCapacity -= c.capacity;
-            totalUsedWeight -= c.usedWeight;
+            applyCapacityDelta(c.capacity, -1);
+            applyUsedWeightDelta(c.usedWeight, -1);
             if (c.capacity > 0 && c.usedWeight >= c.capacity * 0.9) {
                 fullCount--;
             }
@@ -792,8 +828,8 @@ public final class WarehouseFastIndex {
             totalItems += c.count;
             usableItems += c.usableCount;
             degradedItems += c.degradedCount;
-            totalCapacity += c.capacity;
-            totalUsedWeight += c.usedWeight;
+            applyCapacityDelta(c.capacity, 1);
+            applyUsedWeightDelta(c.usedWeight, 1);
             if (c.capacity > 0 && c.usedWeight >= c.capacity * 0.9) {
                 fullCount++;
             }
@@ -1823,7 +1859,7 @@ public final class WarehouseFastIndex {
                         continue;
                     }
 
-                    double cap = ic.getCapacity();
+                    double cap = sanitizeCapacity(ic.getCapacity());
                     if (existing != null
                             && STATUS_LOADED.equals(existing.status)
                             && existing.fingerprint != null
@@ -1843,7 +1879,7 @@ public final class WarehouseFastIndex {
                     }
 
                     WarehouseFingerprint fp = WarehouseFingerprint.of(ic);
-                    double used = ic.getContentsWeight();
+                    double used = sanitizeUsedWeight(ic.getContentsWeight(), cap);
 
                     if (existing != null) {
                         s.aggregate.subtract(existing);
@@ -1908,6 +1944,27 @@ public final class WarehouseFastIndex {
                 || !cur.denyTypes.equals(rule.denyTypes);
     }
 
+    /**
+     * 容量清洗，与 {@code SmartObjectRegistry} 注册口径一致：NaN 按 0
+     * （fail-closed），负值（含 -Infinity）按 0，+Infinity 是引擎无限容器
+     * 保留。清洗在扫描入口做，存入贡献的容量恒为清洗值，快照与总账
+     * 不再出现 NaN/-Inf 容量。
+     */
+    static double sanitizeCapacity(double capacity) {
+        return Double.isNaN(capacity) ? 0.0 : Math.max(0.0, capacity);
+    }
+
+    /**
+     * 已用重量清洗，与 {@code SmartObjectRegistry} 一致：NaN/+Infinity
+     * 按装满处理（取清洗后容量；无限容器即 +Infinity，由总账单独计数），
+     * 负值（含 -Infinity）按 0。
+     */
+    static double sanitizeUsedWeight(double usedWeight, double capacity) {
+        return Double.isNaN(usedWeight) || usedWeight == Double.POSITIVE_INFINITY
+                ? capacity
+                : Math.max(0.0, usedWeight);
+    }
+
     private static void populateLoadedContribution(
             ContainerContribution c,
             ItemContainer ic,
@@ -1967,8 +2024,8 @@ public final class WarehouseFastIndex {
         c.usableTypeCounts = usableCounts;
         c.degradedTypeCounts = degradedCounts;
         c.tagCounts = tags;
-        c.capacity = cap;
-        c.usedWeight = used;
+        c.capacity = sanitizeCapacity(cap);
+        c.usedWeight = sanitizeUsedWeight(used, c.capacity);
         c.kind = kind;
         c.customName = customName;
         c.status = STATUS_LOADED;
@@ -2065,8 +2122,8 @@ public final class WarehouseFastIndex {
         countsTable.rawset("usableItems", Double.valueOf(a.usableItems));
         countsTable.rawset("degradedItems", Double.valueOf(a.degradedItems));
         countsTable.rawset("containers", Double.valueOf(a.loaded + a.unloaded));
-        countsTable.rawset("totalCapacity", Double.valueOf(a.totalCapacity));
-        countsTable.rawset("usedWeight", Double.valueOf(a.totalUsedWeight));
+        countsTable.rawset("totalCapacity", Double.valueOf(a.totalCapacityValue()));
+        countsTable.rawset("usedWeight", Double.valueOf(a.totalUsedWeightValue()));
         countsTable.rawset("fullCount", Double.valueOf(a.fullCount));
         countsTable.rawset("fullContainers", fullContainersList);
 
