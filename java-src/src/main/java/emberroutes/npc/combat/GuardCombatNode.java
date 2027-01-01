@@ -114,8 +114,30 @@ public final class GuardCombatNode extends StateNode {
         return distHome > (alreadyReturning ? 3.0 : GUARD_HARD_LEASH);
     }
 
+    /**
+     * 折返移动是否需要（重新）下发。{@code requestMoveTo} 每次调用都会取消
+     * 上一代异步寻路请求并作废其回调（{@code EmberLocomotionController.moveTo}），
+     * 每帧无条件重发会让回调延迟超过一帧的寻路永远落不了地，守卫原地活锁。
+     * 口径与 {@code SettlementBrainBuilder} 的回据点节点一致：首次下发、锚点
+     * 变化立即下发；其余情况仅在未移动、未被起身屏障排队且到达重试时刻时重发。
+     * 异步寻路等待期间 {@code isMoving()} 为真（moveTo 先置 active 再提交请求），
+     * 不会被误判为停滞。
+     */
+    static boolean shouldReissueReturnMove(boolean hasIssued, boolean anchorChanged,
+            boolean moving, boolean postureBlocking, double simTime, double nextRetrySimTime) {
+        if (!hasIssued || anchorChanged) {
+            return true;
+        }
+        return !moving && !postureBlocking && simTime >= nextRetrySimTime;
+    }
+
     /** 越过 18m 追击牵引绳后立即解除交战折返据点驻地。 */
     private static final class GuardReturnPostLeaf extends StateNode {
+        private boolean hasIssued;
+        private float issuedAnchorX;
+        private float issuedAnchorY;
+        private double nextRetrySimTime;
+
         GuardReturnPostLeaf() {
             super("GUARD_RETURN_POST", null, null, 0.0, true);
         }
@@ -142,7 +164,9 @@ public final class GuardCombatNode extends StateNode {
 
         @Override
         public void onEnter(BrainContext ctx, StateScope scope) {
-            issueReturnMove(ctx);
+            this.hasIssued = false;
+            this.nextRetrySimTime = 0.0;
+            issueReturnMove(ctx, true);
             scope.defer(() -> {
                 if (ctx.npc != null && !ctx.npc.isDead()) {
                     ctx.npc.getLocomotion().stop(ctx.npc);
@@ -152,23 +176,36 @@ public final class GuardCombatNode extends StateNode {
 
         @Override
         public void onTick(BrainContext ctx, StateScope scope, double dtSim) {
-            issueReturnMove(ctx);
+            issueReturnMove(ctx, false);
         }
 
-        private static void issueReturnMove(BrainContext ctx) {
+        private void issueReturnMove(BrainContext ctx, boolean entering) {
             IsoNPC npc = ctx.npc;
             if (npc == null || npc.isDead() || ctx.settlementId == null) return;
+            // 脱离交战的副作用每帧保持；只有移动下发需要节流（见 shouldReissueReturnMove）。
             ctx.combatActivityState = "COMBAT";
             npc.clearVirtualAim();
             npc.setIsAiming(false);
             npc.getLocomotion().clearCombatMove(npc);
             float[] anchor = anchorCenter(WarehouseFastIndex.getSettlementAnchorTile(ctx.settlementId));
-            if (anchor != null) {
-                ctx.guardAnchorX = anchor[0];
-                ctx.guardAnchorY = anchor[1];
-                ctx.guardAnchorZ = (int) anchor[2];
-                ctx.requestMoveTo(anchor[0], anchor[1], anchor[2], true);
+            if (anchor == null) {
+                return;
             }
+            ctx.guardAnchorX = anchor[0];
+            ctx.guardAnchorY = anchor[1];
+            ctx.guardAnchorZ = (int) anchor[2];
+            boolean anchorChanged = anchor[0] != this.issuedAnchorX || anchor[1] != this.issuedAnchorY;
+            if (!shouldReissueReturnMove(this.hasIssued, anchorChanged,
+                    npc.getLocomotion().isMoving(),
+                    npc.getPosture().isBlockingLocomotion(),
+                    ctx.simTime, this.nextRetrySimTime)) {
+                return;
+            }
+            ctx.requestMoveTo(anchor[0], anchor[1], anchor[2], true);
+            this.hasIssued = true;
+            this.issuedAnchorX = anchor[0];
+            this.issuedAnchorY = anchor[1];
+            this.nextRetrySimTime = ctx.simTime + (entering ? 2.5 : 3.0);
         }
     }
 }
