@@ -117,7 +117,7 @@ public final class Patch_ItemContainer {
     public static final class OnSquareAddSpecial {
         @Patch.OnExit
         public static void exit(@Patch.This IsoGridSquare sq, @Patch.Argument(0) IsoObject obj) {
-            ContainerDirtyQueue.markSquareIfHasContainer(sq, obj);
+            ContainerDirtyQueue.markSquareIfTracked(sq, obj);
         }
     }
 
@@ -125,7 +125,7 @@ public final class Patch_ItemContainer {
     public static final class OnSquareAddTile {
         @Patch.OnExit
         public static void exit(@Patch.This IsoGridSquare sq, @Patch.Argument(0) IsoObject obj) {
-            ContainerDirtyQueue.markSquareIfHasContainer(sq, obj);
+            ContainerDirtyQueue.markSquareIfTracked(sq, obj);
         }
     }
 
@@ -133,7 +133,7 @@ public final class Patch_ItemContainer {
     public static final class OnSquareRemoveTile {
         @Patch.OnEnter
         public static void enter(@Patch.This IsoGridSquare sq, @Patch.Argument(0) IsoObject obj) {
-            ContainerDirtyQueue.markSquareIfHasContainer(sq, obj);
+            ContainerDirtyQueue.markSquareIfTracked(sq, obj);
         }
     }
 
@@ -141,7 +141,7 @@ public final class Patch_ItemContainer {
     public static final class OnSquareDeleteTile {
         @Patch.OnEnter
         public static void enter(@Patch.This IsoGridSquare sq, @Patch.Argument(0) IsoObject obj) {
-            ContainerDirtyQueue.markSquareIfHasContainer(sq, obj);
+            ContainerDirtyQueue.markSquareIfTracked(sq, obj);
         }
     }
 
@@ -149,7 +149,7 @@ public final class Patch_ItemContainer {
     public static final class OnSquareRemoveErosionTile {
         @Patch.OnEnter
         public static void enter(@Patch.This IsoGridSquare sq, @Patch.Argument(0) IsoObject obj) {
-            ContainerDirtyQueue.markSquareIfHasContainer(sq, obj);
+            ContainerDirtyQueue.markSquareIfTracked(sq, obj);
         }
     }
 
