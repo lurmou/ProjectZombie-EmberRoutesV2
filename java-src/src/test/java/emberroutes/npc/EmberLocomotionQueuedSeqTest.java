@@ -49,4 +49,16 @@ class EmberLocomotionQueuedSeqTest {
         // 无预留：无事可结算
         assertFalse(EmberLocomotionController.shouldSettleQueuedMove(0L, 5L, 5L));
     }
+
+    @Test
+    void combatPreemptSettlesOnlyActiveUnsettledTrip() {
+        // 进行中行程被战斗抢占：同步结算为 INTERRUPTED
+        assertTrue(EmberLocomotionController.shouldSettleOnCombatPreempt(true, 6L, 5L));
+        // 已结算（重复 strafe / 已到达）：恰好一次，不重复
+        assertFalse(EmberLocomotionController.shouldSettleOnCombatPreempt(true, 6L, 6L));
+        // 未点火的排队预留号 active=false：不在此结算
+        assertFalse(EmberLocomotionController.shouldSettleOnCombatPreempt(false, 6L, 5L));
+        // 无行程：无事可结算
+        assertFalse(EmberLocomotionController.shouldSettleOnCombatPreempt(false, 5L, 5L));
+    }
 }
