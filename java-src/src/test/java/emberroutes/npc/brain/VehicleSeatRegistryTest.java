@@ -244,4 +244,83 @@ class VehicleSeatRegistryTest {
         assertEquals(-1, VehicleSeatRegistry.getReservedFinalSeat(van, "npc_2"));
         assertEquals(-1, VehicleSeatRegistry.getReservedFinalSeat(van, "npc_3"));
     }
+
+    @Test
+    void nonFiniteDoorDistancesDoNotVetoDirectSeats() {
+        // 3 座：1/2 均直通外门。距离全 NaN 或全 +Inf（坐标损坏/平方溢出）时
+        // 仍须选出空座（与 hasCandidateSeat 一致），取序号最前者；
+        // 有限距离在场时未知距离排最后，-Inf/负值不得冒充最近的门。
+        boolean[] installed = { true, true, true };
+        boolean[] occupied = { true, false, false };
+        String[] seated = { null, null, null };
+        boolean[] direct = { true, true, true };
+        boolean[][] canSwitch = new boolean[3][3];
+
+        assertTrue(VehicleSeatRegistry.hasCandidateSeat(
+                new Object(), "npc_1", 3, installed, occupied, seated, direct, canSwitch));
+        float[][] cases = {
+            { 9.0F, Float.NaN, Float.NaN },
+            { 9.0F, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY },
+            { 9.0F, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY },
+            { 9.0F, -1.0F, -2.0F },
+        };
+        for (float[] distSq : cases) {
+            VehicleSeatRegistry.reset();
+            SeatAllocation a = VehicleSeatRegistry.chooseAndReserve(
+                    new Object(), "npc_1", 3, installed, occupied, seated, direct, canSwitch, distSq);
+            assertNotNull(a, "empty direct seats must stay allocatable");
+            assertEquals(1, a.finalSeat());
+        }
+
+        float[][] finiteWins = {
+            { 9.0F, Float.NaN, 5.0F },
+            { 9.0F, Float.POSITIVE_INFINITY, 5.0F },
+            { 9.0F, Float.NEGATIVE_INFINITY, 5.0F },
+            { 9.0F, -1.0F, 5.0F },
+            { 9.0F, 9.0F, 4.0F }, // 健康对照：最近的有限距离胜出
+        };
+        for (float[] distSq : finiteWins) {
+            VehicleSeatRegistry.reset();
+            SeatAllocation a = VehicleSeatRegistry.chooseAndReserve(
+                    new Object(), "npc_1", 3, installed, occupied, seated, direct, canSwitch, distSq);
+            assertNotNull(a);
+            assertEquals(2, a.finalSeat());
+        }
+
+        // 缺失距离（null/短数组）沿用旧口径：首个空座入选
+        VehicleSeatRegistry.reset();
+        SeatAllocation noDist = VehicleSeatRegistry.chooseAndReserve(
+                new Object(), "npc_1", 3, installed, occupied, seated, direct, canSwitch, null);
+        assertNotNull(noDist);
+        assertEquals(1, noDist.finalSeat());
+    }
+
+    @Test
+    void nonFiniteDoorDistancesDoNotVetoDeepSeatEntry() {
+        // 4 座：1/3 直通外门，2 为深座（1、3 均可换入）。
+        boolean[] installed = { true, true, true, true };
+        boolean[] occupied = { true, false, false, false };
+        String[] seated = { null, null, null, null };
+        boolean[] direct = { true, true, false, true };
+        boolean[][] canSwitch = new boolean[4][4];
+        canSwitch[1][2] = true;
+        canSwitch[3][2] = true;
+
+        // 入口距离全 NaN：深座仍须分配，中转取序号最前的入口 1
+        SeatAllocation a = VehicleSeatRegistry.chooseAndReserve(
+                new Object(), "npc_1", 4, installed, occupied, seated, direct, canSwitch,
+                new float[] { 9.0F, Float.NaN, 99.0F, Float.NaN });
+        assertNotNull(a, "deep seat must stay allocatable when entry distances are NaN");
+        assertEquals(2, a.finalSeat());
+        assertEquals(1, a.transitEntrySeat());
+
+        // 一个入口距离有限时优先走该入口，哪怕序号靠后
+        VehicleSeatRegistry.reset();
+        SeatAllocation b = VehicleSeatRegistry.chooseAndReserve(
+                new Object(), "npc_1", 4, installed, occupied, seated, direct, canSwitch,
+                new float[] { 9.0F, Float.NaN, 99.0F, 4.0F });
+        assertNotNull(b);
+        assertEquals(2, b.finalSeat());
+        assertEquals(3, b.transitEntrySeat());
+    }
 }

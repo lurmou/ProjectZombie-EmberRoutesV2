@@ -253,8 +253,8 @@ public final class VehicleSeatRegistry {
             }
             int entry = findOpenDirectEntryFor(vehicle, npcId, maxPassengers, s, seatInstalled, seatOccupied, directEntryClear, canSwitch, doorDistSq);
             if (entry >= 1) {
-                float d = (doorDistSq != null && entry < doorDistSq.length) ? doorDistSq[entry] : 0.0F;
-                if (d < bestDeepScore) {
+                float d = doorScore(doorDistSq, entry);
+                if (bestDeepFinal < 1 || d < bestDeepScore) {
                     bestDeepScore = d;
                     bestDeepFinal = s;
                     bestDeepEntry = entry;
@@ -273,8 +273,8 @@ public final class VehicleSeatRegistry {
             if (!seatInstalled[s] || seatOccupied[s] || !directEntryClear[s] || isSeatReservedByOther(vehicle, s, npcId)) {
                 continue;
             }
-            float d = (doorDistSq != null && s < doorDistSq.length) ? doorDistSq[s] : 0.0F;
-            if (d < bestDirectScore) {
+            float d = doorScore(doorDistSq, s);
+            if (bestDirect < 1 || d < bestDirectScore) {
                 bestDirectScore = d;
                 bestDirect = s;
             }
@@ -305,6 +305,20 @@ public final class VehicleSeatRegistry {
         return null;
     }
 
+    /**
+     * 登车门距离平方的排序分：缺失（null/越界）沿用旧口径 0；有限非负原样保留；
+     * NaN/±Inf/负值（坐标损坏或平方溢出）按未知距离记 +Inf——只排最后、不否决座位。
+     * 否则全 NaN/+Inf 时 {@code d < +Inf} 恒假，空座永远选不出，与 hasCandidateSeat 矛盾；
+     * -Inf/负值则会冒充最近的门。调用方须以「尚无候选」而非分值本身决定首个候选入选。
+     */
+    private static float doorScore(float[] doorDistSq, int seat) {
+        if (doorDistSq == null || seat >= doorDistSq.length) {
+            return 0.0F;
+        }
+        float d = doorDistSq[seat];
+        return (Float.isFinite(d) && d >= 0.0F) ? d : Float.POSITIVE_INFINITY;
+    }
+
     private static boolean isDeepSeatTargetedByShift(Object vehicle, int seat) {
         for (ShiftOrder order : PENDING_SHIFTS.values()) {
             if (order.vehicleRef.get() == vehicle && order.targetSeat == seat) {
@@ -332,8 +346,8 @@ public final class VehicleSeatRegistry {
                     || isSeatReservedByOther(vehicle, e, npcId)) {
                 continue;
             }
-            float d = (doorDistSq != null && e < doorDistSq.length) ? doorDistSq[e] : 0.0F;
-            if (d < bestDist) {
+            float d = doorScore(doorDistSq, e);
+            if (bestEntry < 1 || d < bestDist) {
                 bestDist = d;
                 bestEntry = e;
             }
