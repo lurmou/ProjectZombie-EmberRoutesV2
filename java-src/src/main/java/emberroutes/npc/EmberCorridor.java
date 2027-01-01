@@ -652,6 +652,14 @@ public final class EmberCorridor {
         return new float[]{tx, ty};
     }
 
+    /**
+     * 北/西边障碍物（车库门段、hoppable 墙）归属南/东侧格：自北向南或
+     * 自西向东跨边时边在目标格，反向跨边时边在出发格。
+     */
+    public static boolean edgeOwnedByTargetSquare(int dx, int dy) {
+        return dx > 0 || dy > 0;
+    }
+
     public static boolean isPortalEdge(IsoGridSquare a, IsoGridSquare b) {
         if (a == null || b == null || a.getZ() != b.getZ()) return false;
         int dx = b.getX() - a.getX();
@@ -660,8 +668,12 @@ public final class EmberCorridor {
 
         IsoObject door = a.getDoorTo(b);
         if (door instanceof IsoDoor || (door instanceof IsoThumpable th && th.isDoor())) return true;
-        if (dy != 0 && a.getGarageDoor(true) != null) return true;
-        if (dx != 0 && a.getGarageDoor(false) != null) return true;
+        // 车库门段与 hoppable 同属北/西边：边归属南/东侧格。南向/东向进入时
+        // 门在目标格，恒查出发格会漏检（顶门 stuck）；室内南向/东向移动时
+        // 出发格北/西墙的车库门在身后，恒查出发格又会误判为门户。
+        IsoGridSquare garageEdge = edgeOwnedByTargetSquare(dx, dy) ? b : a;
+        if (dy != 0 && garageEdge.getGarageDoor(true) != null) return true;
+        if (dx != 0 && garageEdge.getGarageDoor(false) != null) return true;
 
         IsoWindow win = a.getWindowTo(b);
         if (win != null || a.getWindowFrameTo(b) != null) return true;

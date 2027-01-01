@@ -52,4 +52,14 @@ class EmberPortalActuatorTest {
         assertEquals(-1.0F, EmberPortalActuator.doorEdgeSideSign(13.5F, 9.9F, 10, 10, 10, 11));
         assertEquals(1.0F, EmberPortalActuator.doorEdgeSideSign(8.5F, 12.1F, 10, 10, 10, 11));
     }
+
+    @Test
+    void garageDoorEdgeBelongsToSouthEastSquare() {
+        // 北/西边车库门段归属南/东侧格：南向/东向进入时门在目标格，
+        // 北向/西向退出时门在出发格。恒查出发格会漏检进入、误判室内背离移动。
+        assertTrue(EmberCorridor.edgeOwnedByTargetSquare(0, 1));
+        assertTrue(EmberCorridor.edgeOwnedByTargetSquare(1, 0));
+        assertFalse(EmberCorridor.edgeOwnedByTargetSquare(0, -1));
+        assertFalse(EmberCorridor.edgeOwnedByTargetSquare(-1, 0));
+    }
 }
