@@ -65,12 +65,27 @@ public final class ContainerDirtyQueue {
         }
     }
 
-    /** 由 @Patch 在方块增删家具/木箱时调用。 */
-    public static void markSquareIfHasContainer(IsoGridSquare sq, IsoObject obj) {
+    /**
+     * 脏格生产者谓词：消费端 {@code scanSquareInternal} 在同一格上同时维护容器索引与
+     * {@code SmartObjectRegistry} 的床/椅/工位槽位，生产者只认容器时，无容器家具的
+     * 增删永远不会触发重扫（纯家具格没有 tracker 巡检兜底），槽位注册/注销永久滞后。
+     */
+    static boolean shouldMarkSquare(boolean hasContainer, boolean smartFurniture) {
+        return hasContainer || smartFurniture;
+    }
+
+    /** 由 @Patch 在方块增删家具/木箱时调用：容器与 Smart 家具（床/椅/工位）都标脏。 */
+    public static void markSquareIfTracked(IsoGridSquare sq, IsoObject obj) {
         if (sq == null || obj == null || obj instanceof IsoGameCharacter || obj instanceof IsoDeadBody) {
             return;
         }
-        if (obj.getContainerCount() > 0 || obj.getContainer() != null) {
+        boolean hasContainer = obj.getContainerCount() > 0 || obj.getContainer() != null;
+        // 容器命中即短路，避免对每个带容器对象再跑家具分类；分类只读属性/组件/座位表。
+        boolean smartFurniture = !hasContainer
+                && (SmartObjectRegistry.isBedObject(obj)
+                        || SmartObjectRegistry.isSittableFurniture(obj)
+                        || SmartObjectRegistry.isWorkstationObject(obj));
+        if (shouldMarkSquare(hasContainer, smartFurniture)) {
             DIRTY_SQUARES.add(packCoord(sq.getX(), sq.getY(), sq.getZ()));
             TOTAL_EVENTS.incrementAndGet();
         }
