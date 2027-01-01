@@ -123,6 +123,10 @@ public final class EmberLocomotionController {
     private String lastReason = "IDLE";
     private long moveSeq;
     private long settledSeq;
+    // 最近一次结算的终态快照：结算后同 tick 内 status 可能被新移动/IDLE 覆盖，
+    // 事件收集必须读快照，否则水位推进而事件被吞、Lua onArrival 永不触发。
+    private Status lastSettledStatus = Status.IDLE;
+    private String lastSettledReason = "IDLE";
 
     private boolean precisionMode;
     private PrecisionTarget[] precisionCandidates;
@@ -173,6 +177,23 @@ public final class EmberLocomotionController {
         return lastReason;
     }
 
+    public synchronized Status getLastSettledStatus() {
+        return lastSettledStatus;
+    }
+
+    public synchronized String getLastSettledReason() {
+        return lastSettledReason;
+    }
+
+    /** 结算一个序号并同步终态快照。调用方须已持有 this 锁。 */
+    private void settleLocked(Status terminal, String reason, long seq) {
+        status = terminal;
+        lastReason = reason;
+        lastSettledStatus = terminal;
+        lastSettledReason = reason;
+        settledSeq = seq;
+    }
+
     public synchronized int getResolvedPrecisionTag() {
         return resolvedPrecisionTag;
     }
@@ -209,11 +230,19 @@ public final class EmberLocomotionController {
     /** 排队移动在点火前被覆盖/清除：把预留号结算为 INTERRUPTED（已被更新移动取代时无-op）。 */
     public synchronized void settleQueuedMoveSeq(long reservedSeq, String reason) {
         if (shouldSettleQueuedMove(reservedSeq, moveSeq, settledSeq)) {
-            status = Status.INTERRUPTED;
-            lastReason = reason != null ? reason : "QUEUED_MOVE_SUPERSEDED";
-            settledSeq = reservedSeq;
+            settleLocked(Status.INTERRUPTED,
+                    reason != null ? reason : "QUEUED_MOVE_SUPERSEDED", reservedSeq);
             liveReasonTag = status.name();
         }
+    }
+
+    /**
+     * 战斗抢占是否需要结算被杀行程：仅真实进行中（active）且未结算的序号。
+     * 未点火的排队预留号 active=false，不在此结算（由排队清除路径处理）；
+     * 每帧重复 strafe 首帧后 active=false，天然恰好结算一次。
+     */
+    static boolean shouldSettleOnCombatPreempt(boolean active, long moveSeq, long settledSeq) {
+        return active && moveSeq > settledSeq;
     }
 
     public boolean shouldIgnoreCollisionWithSquare(IsoGridSquare square) {
@@ -679,6 +708,13 @@ public final class EmberLocomotionController {
             this.active = false;
             this.corridor = null;
             cancelAsyncRequest(npc);
+            // 战斗抢占销毁行程必须同步结算：旧实现只停 active，status 停在 MOVING、
+            // settledSeq 不推进，Lua onArrival 迟到到战斗退出 cleanup 甚至被收集吞掉。
+            synchronized (this) {
+                if (shouldSettleOnCombatPreempt(true, moveSeq, settledSeq)) {
+                    settleLocked(Status.INTERRUPTED, "COMBAT_PREEMPTED", moveSeq);
+                }
+            }
         }
         this.arrivedLatched = false;
     }
@@ -1304,9 +1340,8 @@ public final class EmberLocomotionController {
         stopInternal(npc);
         synchronized (this) {
             if (wasActive || this.moveSeq > this.settledSeq) {
-                this.status = Status.INTERRUPTED;
-                this.lastReason = reason != null ? reason : "INTERRUPTED";
-                this.settledSeq = this.moveSeq;
+                settleLocked(Status.INTERRUPTED,
+                        reason != null ? reason : "INTERRUPTED", this.moveSeq);
             } else {
                 this.status = Status.IDLE;
                 this.lastReason = "IDLE";
@@ -1573,9 +1608,7 @@ public final class EmberLocomotionController {
         liveReasonTag = "ARRIVED";
         applyIdleHold(npc, true);
         synchronized (this) {
-            status = Status.ARRIVED;
-            lastReason = "REACHED";
-            settledSeq = moveSeq;
+            settleLocked(Status.ARRIVED, "REACHED", moveSeq);
         }
     }
 
@@ -1596,9 +1629,7 @@ public final class EmberLocomotionController {
         liveReasonTag = "FAILED:" + reason;
         applyIdleHold(npc, false);
         synchronized (this) {
-            status = failStatus;
-            lastReason = reason;
-            settledSeq = moveSeq;
+            settleLocked(failStatus, reason, moveSeq);
         }
     }
 

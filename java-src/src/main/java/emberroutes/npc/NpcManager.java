@@ -298,9 +298,11 @@ public final class NpcManager {
         long settled = loco.getSettledSeq();
         if (settled > rec.lastEmittedMoveSeq && settled > 0L) {
             rec.lastEmittedMoveSeq = settled;
-            EmberLocomotionController.Status st = loco.getStatus();
+            // 读结算快照而非当前 status：结算后同 tick 被新移动（MOVING）或
+            // interrupt（IDLE）覆盖时，旧实现水位照常推进却不产生事件，事件被吞。
+            EmberLocomotionController.Status st = loco.getLastSettledStatus();
             if (st != EmberLocomotionController.Status.IDLE && st != EmberLocomotionController.Status.MOVING) {
-                pendingMoveEvents.add(new MoveEvent(rec.npcId, settled, st.name(), loco.getLastReason()));
+                pendingMoveEvents.add(new MoveEvent(rec.npcId, settled, st.name(), loco.getLastSettledReason()));
             }
         }
     }
