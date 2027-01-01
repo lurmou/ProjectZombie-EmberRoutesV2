@@ -53,4 +53,38 @@ class GuardCombatNodeTest {
         assertFalse(GuardCombatNode.shouldReturnToPost(true, 3.0, true));
         assertFalse(GuardCombatNode.shouldReturnToPost(true, 0.0, true));
     }
+
+    @Test
+    void returnMoveIssuedOnceWhilePathPendingOrMoving() {
+        // 首次下发；之后移动中（含异步寻路等待，isMoving 为真）不得每帧重发，
+        // 否则上一代寻路请求被取消、回调作废，守卫原地活锁。
+        assertTrue(GuardCombatNode.shouldReissueReturnMove(false, false, true, false, 0.0, 99.0));
+        assertFalse(GuardCombatNode.shouldReissueReturnMove(true, false, true, false, 100.0, 0.0));
+    }
+
+    @Test
+    void returnMoveReissuedOnAnchorChangeEvenWhileMoving() {
+        // 锚点变化（据点迁移/领地重划）立即改向下发，不等重试时刻。
+        assertTrue(GuardCombatNode.shouldReissueReturnMove(true, true, true, false, 0.0, 99.0));
+    }
+
+    @Test
+    void returnMoveRetriedOnlyAfterStallTimeout() {
+        // 已停滞但未到重试时刻不重发；恰到与超过重试时刻重发（健康重试路径）。
+        assertFalse(GuardCombatNode.shouldReissueReturnMove(true, false, false, false, 2.9, 3.0));
+        assertTrue(GuardCombatNode.shouldReissueReturnMove(true, false, false, false, 3.0, 3.0));
+        assertTrue(GuardCombatNode.shouldReissueReturnMove(true, false, false, false, 9.0, 3.0));
+    }
+
+    @Test
+    void returnMoveNotReissuedWhilePostureBarrierQueuesIt() {
+        // 起身屏障已排队移动时不重复下发，避免反复结算排队移动。
+        assertFalse(GuardCombatNode.shouldReissueReturnMove(true, false, false, true, 100.0, 0.0));
+    }
+
+    @Test
+    void returnMoveNotSpunByNonFiniteClock() {
+        // simTime 为 NaN 时比较恒假：不重发、不自旋，等时钟恢复或锚点变化。
+        assertFalse(GuardCombatNode.shouldReissueReturnMove(true, false, false, false, Double.NaN, 0.0));
+    }
 }
