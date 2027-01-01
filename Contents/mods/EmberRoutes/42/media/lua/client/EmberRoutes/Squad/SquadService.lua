@@ -236,15 +236,32 @@ end
 local function reconcileMembers()
     local s = ensureStore()
     local raw = (EmberRoutesJava and EmberRoutesJava.listSquadMembers) and EmberRoutesJava.listSquadMembers() or nil
+    if type(raw) ~= "table" then
+        -- 权威成员列表缺失（Java 桥未就绪/版本错位）不等于零成员：
+        -- 不剪枝，保留自定义顺序与呼号/覆盖，沿用上次缓存。
+        return state.cachedMembers
+    end
     local byId = {}
     local rawOrder = {}
-    if raw then
-        for i = 1, #raw do
-            local m = raw[i]
-            if m and m.npcId then
-                byId[m.npcId] = m
-                rawOrder[#rawOrder + 1] = m.npcId
+    for i = 1, #raw do
+        local m = raw[i]
+        if m and m.npcId then
+            byId[m.npcId] = m
+            rawOrder[#rawOrder + 1] = m.npcId
+        end
+    end
+    -- 已不在权威列表中的成员（PENDING_STOP 停车后异步解散完成、死亡退休等）
+    -- 同步清掉呼号与 ROE/CQB 覆盖：dismissMember 只在立即 DISMISSED 时清，
+    -- 异步路径若不剪，残留会在重新入队时复活、并在读档 push 时盖回 Java。
+    for _, tbl in ipairs({ s.callsigns, s.memberRoe, s.memberCqb }) do
+        local stale = {}
+        for id in pairs(tbl) do
+            if not byId[id] then
+                stale[#stale + 1] = id
             end
+        end
+        for i = 1, #stale do
+            tbl[stale[i]] = nil
         end
     end
 
