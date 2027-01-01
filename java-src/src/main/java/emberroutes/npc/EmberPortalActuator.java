@@ -163,7 +163,11 @@ public final class EmberPortalActuator {
             return ActStatus.BLOCKED;
         }
 
-        IsoObject garage = dy != 0 ? fromSq.getGarageDoor(true) : fromSq.getGarageDoor(false);
+        // 车库门段归属北/西边的南/东侧格（与 EmberCorridor.isPortalEdge 同口径）：
+        // 南向/东向进入车库时门在 toSq，查 fromSq 会漏开并顶门；室内背离
+        // 车库门移动时查 fromSq 又会把身后的门推开。
+        IsoGridSquare garageEdge = EmberCorridor.edgeOwnedByTargetSquare(dx, dy) ? toSq : fromSq;
+        IsoObject garage = dy != 0 ? garageEdge.getGarageDoor(true) : garageEdge.getGarageDoor(false);
         if (garage instanceof IsoDoor gd && distToEdge <= DOOR_OPEN_ADVANCE_DIST && !gd.IsOpen()) {
             if (gd.isBarricaded() || gd.isObstructed() || !gd.couldBeOpen(npc)) return ActStatus.BLOCKED;
             IsoDoor.toggleGarageDoor(gd, true);
