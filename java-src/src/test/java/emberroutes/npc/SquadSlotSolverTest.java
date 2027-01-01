@@ -349,4 +349,82 @@ class SquadSlotSolverTest {
                     "Overflow vehicle guard slot " + i + " inside minVehSafe radius: d=" + distAnchor);
         }
     }
+
+    @Test
+    void seedTileSearchPicksNearestClearCenterAcrossRings() {
+        // Seed hugs the corner of its (unsafe) tile: the ring-1 diagonal center
+        // (9.5, 9.5) is 2.11 away, the ring-2 center (12.5, 10.5) only 1.59.
+        // Both segments are clear, so the nearer ring-2 tile must seed the
+        // connected component; returning after ring 1 seeded it on the far
+        // diagonal instead. Only the seed tile is reachable in this probe, so
+        // the single slot lands exactly on the chosen seed tile center.
+        SquadSlotSolver.TerrainProbe probe = new SquadSlotSolver.TerrainProbe() {
+            @Override
+            public boolean canStandSafe(float x, float y) {
+                return (x == 9.5F && y == 9.5F) || (x == 12.5F && y == 10.5F);
+            }
+
+            @Override
+            public boolean isOpenGround(float x, float y) {
+                return true;
+            }
+
+            @Override
+            public boolean isSegmentClear(float x1, float y1, float x2, float y2) {
+                return true;
+            }
+
+            @Override
+            public boolean canStepTile(int fromTx, int fromTy, int toTx, int toTy) {
+                return false;
+            }
+        };
+        float[] slotX = new float[1];
+        float[] slotY = new float[1];
+        int resolved = SquadSlotSolver.resolveWorldSlots(
+                1, FormationType.WEDGE, FormationSpacing.STANDARD,
+                10.99F, 10.99F, 10.99F, 10.99F,
+                0.0F, -1.0F, 0.0F, probe, slotX, slotY,
+                new SquadSlotSolver.Workspace());
+        assertEquals(1, resolved);
+        assertEquals(12.5F, slotX[0], 1.0E-4F);
+        assertEquals(10.5F, slotY[0], 1.0E-4F);
+    }
+
+    @Test
+    void seedTileSearchStillPrefersClearSegmentOverNearerBlockedOne() {
+        // Healthy-path guard: a clear ring-1 diagonal still beats a nearer
+        // ring-2 tile whose segment is blocked (clear-first ordering kept).
+        SquadSlotSolver.TerrainProbe probe = new SquadSlotSolver.TerrainProbe() {
+            @Override
+            public boolean canStandSafe(float x, float y) {
+                return (x == 9.5F && y == 9.5F) || (x == 12.5F && y == 10.5F);
+            }
+
+            @Override
+            public boolean isOpenGround(float x, float y) {
+                return true;
+            }
+
+            @Override
+            public boolean isSegmentClear(float x1, float y1, float x2, float y2) {
+                return x2 == 9.5F && y2 == 9.5F;
+            }
+
+            @Override
+            public boolean canStepTile(int fromTx, int fromTy, int toTx, int toTy) {
+                return false;
+            }
+        };
+        float[] slotX = new float[1];
+        float[] slotY = new float[1];
+        int resolved = SquadSlotSolver.resolveWorldSlots(
+                1, FormationType.WEDGE, FormationSpacing.STANDARD,
+                10.99F, 10.99F, 10.99F, 10.99F,
+                0.0F, -1.0F, 0.0F, probe, slotX, slotY,
+                new SquadSlotSolver.Workspace());
+        assertEquals(1, resolved);
+        assertEquals(9.5F, slotX[0], 1.0E-4F);
+        assertEquals(9.5F, slotY[0], 1.0E-4F);
+    }
 }
