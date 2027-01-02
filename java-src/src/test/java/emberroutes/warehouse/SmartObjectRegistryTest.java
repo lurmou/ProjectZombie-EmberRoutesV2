@@ -109,6 +109,42 @@ class SmartObjectRegistryTest {
     }
 
     @Test
+    void crossBoundaryMultiTileFurnitureStaysInactiveUntilTerritoryCoversAllTiles() {
+        // 先同步领地 [0,0,10,10]（trim 记录矩形），再注册横跨边界的 2x1 床：
+        // 内侧格 (9,5) 可注册，外侧格 (10,5) 必须被门控拒绝——旧 probe 路径会把
+        // 外侧兄弟格无条件重注册，trim 后同一次 sync 内复活并打掉租约。
+        SmartObjectRegistry.trimOutsideRects("s1", List.of(new int[]{0, 0, 10, 10}));
+        assertNotNull(SmartObjectRegistry.registerTile("s1", SlotKind.BED, 9, 5, 0, 0, 0, 2, 1));
+        assertNull(SmartObjectRegistry.registerTile("s1", SlotKind.BED, 10, 5, 0, 1, 0, 2, 1));
+        assertEquals(0, SmartObjectRegistry.getActiveCount("s1", SlotKind.BED));
+
+        // 旋转形态 1x2 同理：(5,9) 在内、(5,10) 在外
+        assertNotNull(SmartObjectRegistry.registerTile("s1", SlotKind.BED, 5, 9, 0, 0, 0, 1, 2));
+        assertNull(SmartObjectRegistry.registerTile("s1", SlotKind.BED, 5, 10, 0, 0, 1, 1, 2));
+        assertEquals(0, SmartObjectRegistry.getActiveCount("s1", SlotKind.BED));
+
+        // 全部子格在内是健康形态：正常激活
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 3, 3, 0, 0, 0, 2, 1);
+        SmartObjectRegistry.registerTile("s1", SlotKind.BED, 4, 3, 0, 1, 0, 2, 1);
+        assertEquals(1, SmartObjectRegistry.getActiveCount("s1", SlotKind.BED));
+
+        // 领地扩张覆盖全部子格后，重扫补齐外侧格即可激活
+        SmartObjectRegistry.trimOutsideRects("s1", List.of(new int[]{0, 0, 12, 12}));
+        assertNotNull(SmartObjectRegistry.registerTile("s1", SlotKind.BED, 10, 5, 0, 1, 0, 2, 1));
+        assertEquals(2, SmartObjectRegistry.getActiveCount("s1", SlotKind.BED));
+    }
+
+    @Test
+    void tileWithinTerritoryAllowsUnsyncedSettlement() {
+        // 从未同步过领地（registerTile 直注/既有测试）放行；已同步严格按矩形
+        assertTrue(SmartObjectRegistry.tileWithinTerritory(null, 100, 100));
+        List<int[]> rects = List.of(new int[]{0, 0, 10, 10});
+        assertTrue(SmartObjectRegistry.tileWithinTerritory(rects, 9, 9));
+        assertFalse(SmartObjectRegistry.tileWithinTerritory(rects, 10, 5));
+        assertFalse(SmartObjectRegistry.tileWithinTerritory(rects, 5, -1));
+    }
+
+    @Test
     void advertisedHaulOutSinceStampsFirstAdvertisementAndClearsOnRemoval() {
         SmartZoningPolicy.ContainerFilterRule bufferRule = new SmartZoningPolicy.ContainerFilterRule();
         bufferRule.role = ContainerRole.BUFFER_IN;

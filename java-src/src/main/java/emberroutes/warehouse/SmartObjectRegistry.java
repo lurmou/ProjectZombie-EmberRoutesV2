@@ -53,6 +53,8 @@ public final class SmartObjectRegistry {
         final EnumMap<SlotKind, List<SmartSlot>> activeByKind = new EnumMap<>(SlotKind.class);
         final List<SmartSlot> advertisedHaulOutSlots = new ArrayList<>();
         final Map<Long, List<TileRef>> refsBySquare = new HashMap<>();
+        /** 最近一次 trimOutsideRects 同步的领地矩形（深拷贝）；null 表示从未同步，不做领地门控。 */
+        List<int[]> territoryRects;
         boolean auctionDirty;
 
         SettlementSlots() {
@@ -134,8 +136,16 @@ public final class SmartObjectRegistry {
             invalidateSettlement(settlementId);
             return;
         }
-        SettlementSlots ss = SETTLEMENTS.get(settlementId);
-        if (ss == null || ss.refsBySquare.isEmpty()) {
+        SettlementSlots ss = SETTLEMENTS.computeIfAbsent(settlementId, k -> new SettlementSlots());
+        // 记录领地矩形供注册入口门控：trim 是严格口径（任一子格在外即摘除），
+        // probeLoadedSiblingTiles 此前完全不查领地，扫到内侧子格就把外侧兄弟格
+        // 全部重注册，跨界家具在同一次 sync 内先失活打租约、再复活，trim 实际无效。
+        List<int[]> copy = new ArrayList<>(rects.size());
+        for (int[] r : rects) {
+            copy.add(r == null ? null : r.clone());
+        }
+        ss.territoryRects = copy;
+        if (ss.refsBySquare.isEmpty()) {
             return;
         }
         List<long[]> toRemove = null;
@@ -549,6 +559,14 @@ public final class SmartObjectRegistry {
     }
 
     /**
+     * 子格领地门控纯判定：rects 为 null（从未同步过领地，如 registerTile 直注/既有测试）
+     * 时放行；已同步则必须落在矩形内，与 trimOutsideRects 同一 containsPoint 口径。
+     */
+    static boolean tileWithinTerritory(List<int[]> rects, int x, int y) {
+        return rects == null || TerritoryContour.containsPoint(rects, x, y);
+    }
+
+    /**
      * 核心纯数据注册接口（按网格原点主格 {@code originX = tileX - gridPosX, originY = tileY - gridPosY} 建键）：
      * 多格家具必须全部子格齐备（{@code loadedMask == fullMask}）才进入活跃广播列表。
      */
@@ -587,6 +605,11 @@ public final class SmartObjectRegistry {
         String slotId = buildSlotId(originX, originY, z, kind);
 
         SettlementSlots ss = SETTLEMENTS.computeIfAbsent(settlementId, k -> new SettlementSlots());
+        if (!tileWithinTerritory(ss.territoryRects, tileX, tileY)) {
+            // 严格口径与 trim 一致：任一子格在领地外，整件不激活（掩码不满自然 inactive）。
+            // 覆盖 probe 补注册外侧兄弟格与未门控扫描两条路径。
+            return null;
+        }
         SmartSlot slot = ss.byId.get(slotId);
         if (slot == null || slot.gridW != safeW || slot.gridH != safeH) {
             if (slot != null) {
