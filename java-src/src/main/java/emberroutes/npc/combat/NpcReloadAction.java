@@ -29,8 +29,16 @@ import zombie.scripting.objects.MoodleType;
 public final class NpcReloadAction extends BaseAction {
     private static final double WATCHDOG_SIM_SEC = 5.5;
 
+    /** 当前动画阶段：看门狗必须按阶段分发，不能按 kind 猜——同一 kind 会先后经历多个阶段。 */
+    enum Phase { UNLOAD, LOAD, RACK }
+
+    /** 看门狗在当前阶段应执行的兜底动作。 */
+    enum WatchdogAction { UNLOAD_FINISHED, LOAD_FINISHED, RACK_THEN_COMPLETE, COMPLETE_ONLY }
+
     private final HandWeapon gun;
     private final ReloadKind kind;
+    private Phase phase;
+    private boolean rackBulletDone;
     private InventoryItem targetMagazine;
     private double elapsedSimSec;
     private boolean ejectThenInsertPending;
@@ -63,6 +71,8 @@ public final class NpcReloadAction extends BaseAction {
         this.playedEjectStartSound = false;
         this.ejectThenInsertPending = false;
         this.targetMagazine = null;
+        this.phase = null;
+        this.rackBulletDone = false;
 
         if (!valid()) {
             failOnStart();
@@ -109,6 +119,8 @@ public final class NpcReloadAction extends BaseAction {
     }
 
     private void startRackPhase() {
+        this.phase = Phase.RACK;
+        this.rackBulletDone = false;
         npc.clearVariable("isLoading");
         npc.clearVariable("isUnloading");
         if (gun.haveChamber() || gun.needToBeClosedOnceReload()) {
@@ -126,6 +138,7 @@ public final class NpcReloadAction extends BaseAction {
     }
 
     private void startUnloadMagPhase() {
+        this.phase = Phase.UNLOAD;
         npc.clearVariable("isLoading");
         npc.clearVariable("isRacking");
         setAnimVariable("isUnloading", true);
@@ -135,6 +148,7 @@ public final class NpcReloadAction extends BaseAction {
     }
 
     private void startLoadPhase() {
+        this.phase = Phase.LOAD;
         npc.clearVariable("isUnloading");
         npc.clearVariable("isRacking");
         setAnimVariable("isLoading", true);
@@ -215,6 +229,11 @@ public final class NpcReloadAction extends BaseAction {
     }
 
     private void handleRackBullet() {
+        // 拉栓只执行一次：重复事件/看门狗补发会把刚上膛的活弹退出并再消耗一发。
+        if (rackBulletDone) {
+            return;
+        }
+        rackBulletDone = true;
         if (gun.haveChamber()) {
             if (gun.isJammed() && gun.checkUnJam(npc)) {
                 return;
@@ -322,26 +341,36 @@ public final class NpcReloadAction extends BaseAction {
         }
     }
 
+    /**
+     * 看门狗分发纯判定：按当前阶段而非 kind。
+     * 旧实现按 kind 分发：LOAD_BULLETS 进入拉栓阶段后看门狗再调 handleLoadFinished，
+     * 判 done 后再次 startRackPhase 并清零计时，每 5.5s 无限循环、永不拉栓；
+     * INSERT_MAG 插匣后进拉栓阶段，看门狗调 handleLoadFinished 因弹匣已插入直接
+     * forceComplete，枪未上膛就结束；RACK 已拉栓但 rackingFinished 缺失时看门狗
+     * 再执行一次 handleRackBullet，退出刚上膛的活弹。
+     */
+    static WatchdogAction watchdogAction(Phase phase, boolean rackBulletDone) {
+        if (phase == null) {
+            return WatchdogAction.COMPLETE_ONLY;
+        }
+        return switch (phase) {
+            case UNLOAD -> WatchdogAction.UNLOAD_FINISHED;
+            case LOAD -> WatchdogAction.LOAD_FINISHED;
+            case RACK -> rackBulletDone ? WatchdogAction.COMPLETE_ONLY : WatchdogAction.RACK_THEN_COMPLETE;
+        };
+    }
+
     private void completeFallbackOnWatchdog() {
         elapsedSimSec = 0.0;
-        if (kind == ReloadKind.UNJAM || kind == ReloadKind.RACK) {
-            handleRackBullet();
-            forceComplete();
-            return;
-        }
-        if (kind == ReloadKind.INSERT_MAG || kind == ReloadKind.EJECT_AND_INSERT_MAG) {
-            if (gun.isContainsClip() && ejectThenInsertPending) {
-                handleUnloadFinished();
-                return;
+        switch (watchdogAction(phase, rackBulletDone)) {
+            case UNLOAD_FINISHED -> handleUnloadFinished();
+            case LOAD_FINISHED -> handleLoadFinished();
+            case RACK_THEN_COMPLETE -> {
+                handleRackBullet();
+                forceComplete();
             }
-            handleLoadFinished();
-            return;
+            case COMPLETE_ONLY -> forceComplete();
         }
-        if (kind == ReloadKind.LOAD_BULLETS) {
-            handleLoadFinished();
-            return;
-        }
-        forceComplete();
     }
 
     private void spawnEjectedRoundToInventory() {
